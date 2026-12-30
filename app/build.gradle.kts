@@ -15,8 +15,8 @@ android {
         applicationId = "com.pipo.robot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7 // my-Pipo:
-        versionName = "1.2.3" // my-Pipo:
+        versionCode = 8 // my-Pipo:
+        versionName = "1.2.4" // my-Pipo:
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Chat brains. Provider keys are NEVER compiled into an APK — not even a debug one: anything

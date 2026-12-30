@@ -216,4 +216,25 @@ class OfflineChatBrainTest {
         assertEquals(1, saved.size)
         assertEquals("I go to school yesterday", saved.first().first)
     }
+
+    @Test
+    fun kidFriendlyPromptAndStreamedSentenceGuard() {
+        val viKid = buildOfflineSystemPrompt(
+            baseCtx, ResponseLanguage.VIETNAMESE, "Kể chuyện đi",
+            chatMode = ChatMode.NORMAL, kidFriendlyVoice = true,
+        )
+        assertTrue(viKid.contains("bạn nhỏ"))
+
+        val tutorKid = buildOfflineSystemPrompt(
+            baseCtx, ResponseLanguage.ENGLISH, "I like cat",
+            chatMode = ChatMode.ENGLISH_TUTOR, englishLevel = EnglishLevel.BASIC, kidFriendlyVoice = true,
+        )
+        assertTrue(tutorKid.contains("child (ages 5-10)"))
+
+        assertTrue(OfflineChatBrain.isSafeStreamedSentence("Hôm nay trời đẹp quá!"))
+        assertTrue(OfflineChatBrain.isSafeStreamedSentence("Great job! Say: I like cats."))
+        assertFalse(OfflineChatBrain.isSafeStreamedSentence("Tôi là trợ lý ảo của bạn."))
+        assertFalse(OfflineChatBrain.isSafeStreamedSentence("As an AI, I cannot do that."))
+        assertFalse(OfflineChatBrain.isSafeStreamedSentence("<think>secret reasoning"))
+    }
 }

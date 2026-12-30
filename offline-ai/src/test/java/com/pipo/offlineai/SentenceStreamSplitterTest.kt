@@ -1,0 +1,56 @@
+package com.pipo.offlineai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SentenceStreamSplitterTest {
+
+    @Test
+    fun splitsEnglishAndVietnameseSentencesIncrementally() {
+        val splitter = SentenceStreamSplitter()
+        assertTrue(splitter.push("Chào bạn nhỏ").isEmpty())
+
+        val first = splitter.push("Chào bạn nhỏ! Hôm nay bé")
+        assertEquals(listOf("Chào bạn nhỏ!"), first)
+
+        val second = splitter.push("Chào bạn nhỏ! Hôm nay bé muốn chơi trò gì nào? Kể")
+        assertEquals(listOf("Hôm nay bé muốn chơi trò gì nào?"), second)
+
+        val tail = splitter.flush("Chào bạn nhỏ! Hôm nay bé muốn chơi trò gì nào? Kể Pipo nghe đi")
+        assertEquals(listOf("Kể Pipo nghe đi"), tail)
+    }
+
+    @Test
+    fun preservesAbbreviationsDecimalsAndEllipses() {
+        val splitter = SentenceStreamSplitter()
+        val text = "Dr. Smith has 3.5 apples... Really cool! Let us count together now."
+        val sentences = splitter.push(text) + splitter.flush(text)
+        assertEquals(
+            listOf(
+                "Dr. Smith has 3.5 apples... Really cool!",
+                "Let us count together now.",
+            ),
+            sentences,
+        )
+    }
+
+    @Test
+    fun handlesResetAndNonMonotonicUpdatesSafely() {
+        val splitter = SentenceStreamSplitter()
+        val first = splitter.push("Hello little friend! Ready")
+        assertEquals(listOf("Hello little friend!"), first)
+        assertTrue(splitter.push("Hello").isEmpty())
+
+        splitter.reset()
+        val afterReset = splitter.push("New topic starts now. Great")
+        assertEquals(listOf("New topic starts now."), afterReset)
+    }
+
+    @Test
+    fun splitsLongNewlineChunks() {
+        val splitter = SentenceStreamSplitter(minSentenceChars = 10)
+        val emitted = splitter.push("First short line\nSecond line continues")
+        assertEquals(listOf("First short line"), emitted)
+    }
+}

@@ -12,12 +12,17 @@ import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.OfflineAiSettings
 import com.pipo.offlineai.PcmAudioPlayer
 import com.pipo.offlineai.ResponseLanguage
+import com.pipo.offlineai.SherpaOfflineSttEngine
 import com.pipo.offlineai.SherpaVietnameseTtsEngine
+import com.pipo.offlineai.TwoWayVoiceCallbacks
+import com.pipo.offlineai.TwoWayVoiceController
+import com.pipo.offlineai.TwoWayVoicePhase
 import com.pipo.offlineai.VietnameseVoiceCatalog
 import com.pipo.offlineai.VietnameseVoiceStyle
 import com.pipo.offlineai.VietnameseVoiceTuning
 import com.pipo.robot.voice.TODDLER_RATE
 import com.pipo.robot.voice.ToddlerVoice
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -240,6 +245,55 @@ object OfflineVoiceHook {
 
     fun watchdogMs(text: String, paceMs: Long): Long =
         VietnameseVoiceTuning.watchdogMsFor(text.length, paceMs)
+
+    val twoWayPhase: StateFlow<TwoWayVoicePhase> get() = TwoWayVoiceController.phase
+    val twoWayMicLevel: StateFlow<Float> get() = TwoWayVoiceController.micLevel
+    val usingOfflineStt: StateFlow<Boolean> get() = TwoWayVoiceController.usingOfflineStt
+
+    fun isOfflineSttReady(context: Context): Boolean =
+        SherpaOfflineSttEngine.isAvailableFor(context.applicationContext)
+
+    fun isSentenceStreamingEnabled(context: Context): Boolean =
+        OfflineAiPrefs.read(context.applicationContext).sentenceStreamingEnabled
+
+    fun isKidFriendlyVoice(context: Context): Boolean =
+        OfflineAiPrefs.read(context.applicationContext).kidFriendlyVoice
+
+    fun startOfflineTwoWay(context: Context, callbacks: TwoWayVoiceCallbacks): Boolean =
+        TwoWayVoiceController.start(context.applicationContext, callbacks)
+
+    fun stopOfflineTwoWay() {
+        TwoWayVoiceController.stop()
+    }
+
+    fun syncTwoWayPlayback(speaking: Boolean, thinking: Boolean) {
+        TwoWayVoiceController.syncPlaybackState(speaking = speaking, thinking = thinking)
+    }
+
+    fun forceTwoWayListenNow() {
+        TwoWayVoiceController.forceListenNow()
+    }
+
+    internal fun shouldSpeakVietnamesePrompt(settings: OfflineAiSettings): Boolean =
+        settings.chatMode != ChatMode.ENGLISH_TUTOR && settings.language != ResponseLanguage.ENGLISH
+
+    fun gentleNudgeLine(context: Context): String {
+        val settings = OfflineAiPrefs.read(context.applicationContext)
+        return if (shouldSpeakVietnamesePrompt(settings)) {
+            "Bé ơi, Pipo vẫn đang nghe nè. Bé muốn kể gì tiếp không?"
+        } else {
+            "I'm still listening! Do you want to tell me something else?"
+        }
+    }
+
+    fun idleGoodbyeLine(context: Context): String {
+        val settings = OfflineAiPrefs.read(context.applicationContext)
+        return if (shouldSpeakVietnamesePrompt(settings)) {
+            "Khi nào bé muốn trò chuyện nữa thì bấm micro gọi Pipo nhé!"
+        } else {
+            "Tap the mic anytime you want to talk again!"
+        }
+    }
 
     fun stopNeural() {
         neuralGeneration++

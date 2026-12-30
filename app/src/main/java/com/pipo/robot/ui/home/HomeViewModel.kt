@@ -217,6 +217,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var listening by mutableStateOf(false)
     /** A spoken conversation is going: after he answers out loud, he listens again (until you stop or go quiet). */
     var voiceConvo by mutableStateOf(false)
+    var voiceConvoActive by mutableStateOf(false) // my-Pipo:
+    private var offlineTwoWayRunning = false // my-Pipo:
+    private var silenceNudges = 0 // my-Pipo:
+    private var chatJob: kotlinx.coroutines.Job? = null // my-Pipo:
     private var relistenReadyAt = 0f
     var heard by mutableStateOf("")
     var micLevel by mutableFloatStateOf(0f)
@@ -541,6 +545,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun onPause() {
         onScreen = false
         voiceConvo = false
+        voiceConvoActive = false // my-Pipo:
         if (listening) { speech.stop(); listening = false; micLevel = 0f }
         pendingNotifs.clear()
         val now = System.currentTimeMillis()
@@ -940,6 +945,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         sneaking = false
         fakeSleeping = false
         if (!activityArrived) activity = null
+        chatJob?.cancel(); aiThinking = false // my-Pipo:
         voice.stop()
         rig.talking = false
     }
@@ -3357,33 +3363,69 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (res.action == ChatAction.PHONE && phone != null) { handlePhone(phone); return }
         val b = brain
         if (b !== NoBrain && !res.locked && (phoneState.online || com.pipo.robot.ai.offline.OfflineAiHook.canRunWithoutNetwork(b))) { // my-Pipo:
+            chatJob?.cancel() // my-Pipo:
             aiThinking = true
             rig.showEmote(EmoteKind.DOTS)
-            viewModelScope.launch {
+            val streamSentences = com.pipo.robot.ai.offline.OfflineAiHook.canRunWithoutNetwork(b) &&
+                com.pipo.robot.ai.offline.OfflineVoiceHook.isSentenceStreamingEnabled(getApplication()) &&
+                res.action != ChatAction.LOCK_PHONE // my-Pipo:
+            val splitter = if (streamSentences) com.pipo.offlineai.SentenceStreamSplitter() else null // my-Pipo:
+            var streamedCount = 0 // my-Pipo:
+            var jobRef: kotlinx.coroutines.Job? = null // my-Pipo:
+            jobRef = viewModelScope.launch {
                 val ctx = brainContext(if (res.unmatched) "" else res.text, t)
                 val previewId = ++bubbleSeq // my-Pipo: stream offline tokens into the speech bubble
-                val ai = withTimeoutOrNull(com.pipo.robot.ai.offline.OfflineAiHook.timeoutMs(b)) { // my-Pipo:
-                    com.pipo.robot.ai.offline.OfflineAiHook.reply(b, t, ctx) { partial ->
-                        viewModelScope.launch(Dispatchers.Main.immediate) {
-                            if (aiThinking) {
-                                bubble = Bubble(previewId, "$partial…", emptyList())
-                                bubbleHideAt = -1f
+                try {
+                    val ai = withTimeoutOrNull(com.pipo.robot.ai.offline.OfflineAiHook.timeoutMs(b)) { // my-Pipo:
+                        com.pipo.robot.ai.offline.OfflineAiHook.reply(b, t, ctx) { partial ->
+                            viewModelScope.launch(Dispatchers.Main.immediate) {
+                                if (!aiThinking || chatJob !== jobRef) return@launch // my-Pipo:
+                                val ready = splitter?.push(partial).orEmpty()
+                                if (ready.isNotEmpty()) {
+                                    ready.forEach { sentence ->
+                                        if (com.pipo.robot.ai.offline.OfflineChatBrain.isSafeStreamedSentence(sentence)) {
+                                            if (streamedCount == 0 && bubble?.id == previewId) bubble = null
+                                            enqueue(Beat.Say(sentence, if (streamedCount == 0) res.sfx else null))
+                                            streamedCount++
+                                        }
+                                    }
+                                }
+                                if (streamedCount == 0) {
+                                    bubble = Bubble(previewId, "$partial…", emptyList())
+                                    bubbleHideAt = -1f
+                                }
                             }
                         }
                     }
+                    if (chatJob !== jobRef) return@launch // my-Pipo:
+                    aiThinking = false
+                    if (bubble?.id == previewId) bubble = null // my-Pipo: clear preview before final Beat.Say
+                    if (streamSentences && streamedCount > 0) {
+                        if (ai != null) {
+                            splitter?.flush(ai).orEmpty().forEach { tail ->
+                                if (com.pipo.robot.ai.offline.OfflineChatBrain.isSafeStreamedSentence(tail)) {
+                                    enqueue(Beat.Say(tail, null))
+                                }
+                            }
+                            remember(t, ai)
+                            respond("", res)
+                        }
+                        return@launch
+                    }
+                    val line = ai ?: when {
+                        // a real question he can't answer offline: say why, instead of "I understood none of that"
+                        res.unmatched && LocalBrain.isQuestion(t) -> Dialogue.pick(Dialogue.brainUnreachable, rng)
+                        !brainFailedOnce -> { brainFailedOnce = true; Dialogue.pick(Dialogue.brainWeird, rng) + " " + res.text }
+                        else -> res.text
+                    }
+                    if (ai == null) rig.showEmote(EmoteKind.QUESTION)
+                    remember(t, line)
+                    respond(line, res)
+                } finally {
+                    if (chatJob === jobRef) aiThinking = false // my-Pipo:
                 }
-                aiThinking = false
-                if (bubble?.id == previewId) bubble = null // my-Pipo: clear preview before final Beat.Say
-                val line = ai ?: when {
-                    // a real question he can't answer offline: say why, instead of "I understood none of that"
-                    res.unmatched && LocalBrain.isQuestion(t) -> Dialogue.pick(Dialogue.brainUnreachable, rng)
-                    !brainFailedOnce -> { brainFailedOnce = true; Dialogue.pick(Dialogue.brainWeird, rng) + " " + res.text }
-                    else -> res.text
-                }
-                if (ai == null) rig.showEmote(EmoteKind.QUESTION)
-                remember(t, line)
-                respond(line, res)
             }
+            chatJob = jobRef // my-Pipo:
         } else {
             val line = when {
                 !res.unmatched || !LocalBrain.isQuestion(t) -> res.text
@@ -3825,19 +3867,72 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startListening(followUp: Boolean = false) {
-        if (!speech.available) {
+        val app = getApplication<Application>() // my-Pipo:
+        val offlineReady = com.pipo.robot.ai.offline.OfflineVoiceHook.isOfflineSttReady(app) // my-Pipo:
+        if (!speech.available && !offlineReady) {
             interrupt()
             enqueue(Beat.Say("I can't hear on this phone. My ears aren't installed.", Sfx.SIGH))
             return
         }
         registerInteraction()
-        if (!followUp) { interrupt(); if (inBed) { inBed = false; activity = null } }
+        if (!followUp) { silenceNudges = 0; interrupt(); if (inBed) { inBed = false; activity = null } } // my-Pipo:
         voice.stop()
         listening = true
         voiceConvo = true
+        voiceConvoActive = true // my-Pipo:
         heard = ""
         rig.lookAt(0f, 0.35f, 30f)
         if (sounds && !followUp) voice.synth.sfx(Sfx.BEEP)
+        if (offlineReady) { // my-Pipo:
+            if (!offlineTwoWayRunning) {
+                val started = com.pipo.robot.ai.offline.OfflineVoiceHook.startOfflineTwoWay(
+                    app,
+                    object : com.pipo.offlineai.TwoWayVoiceCallbacks {
+                        override fun onTranscript(text: String) {
+                            viewModelScope.launch(Dispatchers.Main.immediate) {
+                                silenceNudges = 0
+                                if (voiceConvo) sendChat(text)
+                            }
+                        }
+                        override fun onBargeIn() {
+                            viewModelScope.launch(Dispatchers.Main.immediate) {
+                                if (voiceConvo) { interrupt(); listening = true; heard = "" }
+                            }
+                        }
+                        override fun onGentleNudge() {
+                            viewModelScope.launch(Dispatchers.Main.immediate) {
+                                if (voiceConvo) enqueue(Beat.Say(com.pipo.robot.ai.offline.OfflineVoiceHook.gentleNudgeLine(app), Sfx.BOOP))
+                            }
+                        }
+                        override fun onIdleGoodbye() {
+                            viewModelScope.launch(Dispatchers.Main.immediate) {
+                                stopListening()
+                                enqueue(Beat.Say(com.pipo.robot.ai.offline.OfflineVoiceHook.idleGoodbyeLine(app), Sfx.BOOP))
+                            }
+                        }
+                        override fun onError(message: String) {
+                            viewModelScope.launch(Dispatchers.Main.immediate) {
+                                offlineTwoWayRunning = false
+                                if (voiceConvo && speech.available) startSystemListening(followUp = true)
+                                else stopListening()
+                            }
+                        }
+                    },
+                )
+                if (started) {
+                    offlineTwoWayRunning = true
+                    return
+                }
+            } else {
+                com.pipo.robot.ai.offline.OfflineVoiceHook.forceTwoWayListenNow()
+                return
+            }
+        }
+        startSystemListening(followUp)
+    }
+
+    private fun startSystemListening(followUp: Boolean) { // my-Pipo: fallback to Android SpeechRecognizer
+        val app = getApplication<Application>()
         speech.start(
             onPartial = { heard = it },
             onLevel = { micLevel = it },
@@ -3845,26 +3940,70 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 listening = false
                 micLevel = 0f
                 if (r.isNullOrBlank()) {
-                    // in the middle of a chat, silence just means you're done; only the first try gets a nudge
-                    // his answer to you comes first, not whatever he was about to say before you spoke
-                    if (!followUp) { interrupt(); enqueue(Beat.Say(Dialogue.pick(listOf("I didn't catch that.", "Hm? Say it again.", "My ears did a weird thing."), rng), Sfx.BOOP)) }
-                    voiceConvo = false
-                } else { relistenReadyAt = clock + 0.6f; sendChat(r) }
+                    if (followUp && com.pipo.robot.ai.offline.OfflineVoiceHook.isKidFriendlyVoice(app) && silenceNudges == 0) {
+                        silenceNudges++
+                        relistenReadyAt = clock + 0.6f
+                        enqueue(Beat.Say(com.pipo.robot.ai.offline.OfflineVoiceHook.gentleNudgeLine(app), Sfx.BOOP))
+                        voiceConvo = true
+                        voiceConvoActive = true
+                    } else if (followUp && com.pipo.robot.ai.offline.OfflineVoiceHook.isKidFriendlyVoice(app)) {
+                        enqueue(Beat.Say(com.pipo.robot.ai.offline.OfflineVoiceHook.idleGoodbyeLine(app), Sfx.BOOP))
+                        voiceConvo = false
+                        voiceConvoActive = false
+                    } else {
+                        if (!followUp) { interrupt(); enqueue(Beat.Say(Dialogue.pick(listOf("I didn't catch that.", "Hm? Say it again.", "My ears did a weird thing."), rng), Sfx.BOOP)) }
+                        voiceConvo = false
+                        voiceConvoActive = false
+                    }
+                } else {
+                    silenceNudges = 0
+                    relistenReadyAt = clock + 0.6f
+                    sendChat(r)
+                }
             },
         )
+    }
+
+    /** Tap "Ngắt lời" during a two-way voice session to stop Pipo and listen immediately. */
+    fun interruptAndListen() { // my-Pipo:
+        interrupt()
+        voiceConvo = true
+        voiceConvoActive = true
+        listening = true
+        heard = ""
+        if (offlineTwoWayRunning) com.pipo.robot.ai.offline.OfflineVoiceHook.forceTwoWayListenNow()
+        else startListening(followUp = false)
     }
 
     /** Tap the mic while he's listening = "that's it, I'm done": what you said still gets sent. */
     fun stopListening() {
         voiceConvo = false
+        voiceConvoActive = false // my-Pipo:
+        if (offlineTwoWayRunning) { // my-Pipo:
+            offlineTwoWayRunning = false
+            listening = false
+            micLevel = 0f
+            com.pipo.robot.ai.offline.OfflineVoiceHook.stopOfflineTwoWay()
+        }
         if (listening) { if (heard.isNotBlank()) speech.finish() else { speech.stop(); listening = false; micLevel = 0f } }
     }
 
     /** After he's said his answer out loud, he listens for yours. */
     private fun stepVoiceConvo() {
+        if (offlineTwoWayRunning) { // my-Pipo:
+            if (!onScreen || away || navRequest != null) { stopListening(); return }
+            com.pipo.robot.ai.offline.OfflineVoiceHook.syncTwoWayPlayback(
+                speaking = voice.speaking || cur is Beat.Say || beats.any { it is Beat.Say },
+                thinking = aiThinking,
+            )
+            micLevel = com.pipo.robot.ai.offline.OfflineVoiceHook.twoWayMicLevel.value
+            val p = com.pipo.robot.ai.offline.OfflineVoiceHook.twoWayPhase.value
+            listening = p == com.pipo.offlineai.TwoWayVoicePhase.LISTENING || p == com.pipo.offlineai.TwoWayVoicePhase.HEARING
+            return
+        }
         if (!voiceConvo || listening || !onScreen || away) return
         if (aiThinking || cur is Beat.Say || beats.any { it is Beat.Say } || voice.speaking || clock < relistenReadyAt) { if (voice.speaking || aiThinking) relistenReadyAt = clock + 0.5f; return }
-        if (navRequest != null) { voiceConvo = false; return }
+        if (navRequest != null) { voiceConvo = false; voiceConvoActive = false; return } // my-Pipo:
         startListening(followUp = true)
     }
 

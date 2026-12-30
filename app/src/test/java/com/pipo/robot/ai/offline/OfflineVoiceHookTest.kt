@@ -45,4 +45,12 @@ class OfflineVoiceHookTest {
         assertTrue(tuned.playbackShift < 1.20f)
         assertTrue(tuned.pitch < 1.20f)
     }
+
+    @Test
+    fun shouldSpeakVietnamesePromptMatchesLanguageAndMode() {
+        assertTrue(OfflineVoiceHook.shouldSpeakVietnamesePrompt(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.AUTO)))
+        assertTrue(OfflineVoiceHook.shouldSpeakVietnamesePrompt(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.VIETNAMESE)))
+        assertTrue(!OfflineVoiceHook.shouldSpeakVietnamesePrompt(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.ENGLISH)))
+        assertTrue(!OfflineVoiceHook.shouldSpeakVietnamesePrompt(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.AUTO)))
+    }
 }

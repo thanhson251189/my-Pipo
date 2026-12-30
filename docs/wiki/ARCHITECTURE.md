@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Điểm vào ứng dụng | `PipoApp` + `MainActivity`, bảng điều hướng, cờ debug | (không) | [app-entry.md](modules/app-entry.md) |
 | Tầng AI | Seam `ChatBrain`, prompt + guard, adapter offline, Gemini/Groq, Vision | `app-entry`, `offline-ai` | [ai.md](modules/ai.md) |
-| Offline AI (`:offline-ai`) | LiteRT-LM trên máy (chat, Vision, Luyện tiếng Anh), tải model, sổ từ vựng, GitHub updater | (không) | [offline-ai.md](modules/offline-ai.md) |
+| Offline AI (`:offline-ai`) | LiteRT-LM trên máy (chat, Vision, Luyện tiếng Anh), giọng đọc & nghe 2 chiều offline Sherpa-ONNX, tải model, sổ từ vựng, GitHub updater | (không) | [offline-ai.md](modules/offline-ai.md) |
 | Data | `PipoState`, file JSON đơn chiếc, migration, catalog tĩnh | `engine-core` | [data.md](modules/data.md) |
 | Engine — mô phỏng | Vòng `catchUp`, tính cách, tâm trạng, chọn hoạt động | `data` | [engine-core.md](modules/engine-core.md) |
 | Engine — hội thoại | `LocalBrain` theo luật, kho lời thoại offline | `data` | [engine-conversation.md](modules/engine-conversation.md) |
@@ -18,7 +18,7 @@
 | Engine — thế giới | Dạo phố, thời tiết, lễ hội, mô phỏng mini-game | `data` | [engine-world.md](modules/engine-world.md) |
 | Voice | Wake word Vosk offline, chính sách mic, TTS + tiếng bíp | `engine-*`, `data` | [voice.md](modules/voice.md) |
 | Platform | Worker notification, device admin, API điện thoại thật | `engine-*`, `data` | [platform.md](modules/platform.md) |
-| UI — Home | `HomeViewModel` (4059 dòng) + `HomeScreen` | gần như tất cả | [ui-home.md](modules/ui-home.md) |
+| UI — Home | `HomeViewModel` (4198 dòng) + `HomeScreen` | gần như tất cả | [ui-home.md](modules/ui-home.md) |
 | UI — Render | `PipoRig` + các hàm `DrawScope` | `data`, `engine-*` | [ui-render.md](modules/ui-render.md) |
 | UI — Màn hình & game | Journal/Settings/Map, khung game, `GameHost` | `data`, `engine-world`, `ui-render`, `offline-ai` | [ui-screens-games.md](modules/ui-screens-games.md) |
 | Sân khấu 3D | WebView Three.js / Unity as a Library | `ui-home`, `ui-render` | [stage-3d.md](modules/stage-3d.md) |
@@ -56,7 +56,7 @@ Người dùng gõ/nói → `HomeViewModel.sendChat` ([HomeViewModel.kt:3334](..
 
 - Khởi tạo app: [PipoApp.kt:12-28](../../app/src/main/java/com/pipo/robot/PipoApp.kt#L12-L28) — nạp debug flags, `AiEndpoints.init`, tạo kênh notification, schedule worker, theo dõi foreground.
 - Activity duy nhất: [MainActivity.kt:28](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L28); bảng màn hình ở [MainActivity.kt:69-78](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L69-L78).
-- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (308 test: 27 ở `:offline-ai`, 281 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
+- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (322 test: 39 ở `:offline-ai`, 283 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
 - Build debug: `./gradlew assembleDebug` — [README.md:287](../../README.md#L287), CI [**:28**](../../.github/workflows/build-apk.yml#L28). Java 17 ([app/build.gradle.kts:78](../../app/build.gradle.kts#L78)).
 - Build release **từ chối chạy** nếu thiếu `keystore.properties` (git-ignored, trỏ tới keystore ngoài repo), trừ khi xin rõ `-Ppipo.unsignedRelease=true` ([app/build.gradle.kts:90-104](../../app/build.gradle.kts#L90-L104)). Trên máy dùng JDK 25, bỏ qua `lintVital*` của AGP 8.7.3 bằng `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`.
 

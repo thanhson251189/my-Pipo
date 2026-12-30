@@ -7,8 +7,8 @@ _Chế độ: `lite` · Modules: 14/14._
 ## Modules
 
 - [Điểm vào ứng dụng](modules/app-entry.md) — Application + Activity duy nhất, bảng điều hướng màn hình và cờ debug nạp từ file.
-- [Tầng AI (seam ChatBrain)](modules/ai.md) — Interface ChatBrain, prompt + guard, adapter offline (OfflineChatBrain, OfflineVisionBrain, OfflineVoiceHook, VietnameseActionBridge), não Gemini/Groq và Vision.
-- [Offline AI (:offline-ai) và tự cập nhật](modules/offline-ai.md) — Runtime Google LiteRT-LM chạy model .litertlm trên máy (chat, Vision, Luyện tiếng Anh), giọng đọc tiếng Việt offline Sherpa-ONNX/Piper, lưu trữ model, sổ từ vựng và tự cập nhật qua GitHub Releases.
+- [Tầng AI (seam ChatBrain)](modules/ai.md) — Interface ChatBrain, prompt + guard, adapter offline (OfflineChatBrain, OfflineVisionBrain, OfflineVoiceHook, TwoWayVoiceBar, VietnameseActionBridge), não Gemini/Groq và Vision.
+- [Offline AI (:offline-ai) và tự cập nhật](modules/offline-ai.md) — Runtime Google LiteRT-LM chạy model .litertlm trên máy (chat, Vision, Luyện tiếng Anh), giọng đọc & nghe 2 chiều offline Sherpa-ONNX (Silero VAD, Whisper, Zipformer), lưu trữ model, sổ từ vựng và tự cập nhật qua GitHub Releases.
 - [Data — state và lưu trữ](modules/data.md) — PipoState serialize JSON một file, repository một khoá, migration và bảng nội dung tĩnh.
 - [Engine — vòng mô phỏng và tự chủ](modules/engine-core.md) — Hằng số thời gian, tính cách, tâm trạng, Chronicle và vòng catchUp dẫn state Pipo theo thời gian.
 - [Engine — hội thoại và lời thoại offline](modules/engine-conversation.md) — LocalBrain rẽ nhánh theo luật cho chat, kho lời thoại offline Dialogue, Grounding neo sự thật.

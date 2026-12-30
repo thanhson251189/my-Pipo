@@ -474,6 +474,13 @@ fun OfflineAiSettingsSection(
         textColor = textColor,
         mutedColor = mutedColor,
     )
+    VoiceConversationSettingsSection(
+        cardColor = cardColor,
+        cardHighlightColor = cardHighlightColor,
+        accentColor = accentColor,
+        textColor = textColor,
+        mutedColor = mutedColor,
+    )
     AppUpdateSettingsSection(
         cardColor = cardColor,
         cardHighlightColor = cardHighlightColor,

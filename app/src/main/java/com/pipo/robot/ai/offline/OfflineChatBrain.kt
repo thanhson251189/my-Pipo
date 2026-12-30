@@ -12,7 +12,9 @@ import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.OfflineAiSettings
 import com.pipo.offlineai.OfflineTextEngine
 import com.pipo.offlineai.ResponseLanguage
+import com.pipo.offlineai.SherpaOfflineSttEngine
 import com.pipo.offlineai.SherpaVietnameseTtsEngine
+import com.pipo.offlineai.TwoWayVoiceController
 import com.pipo.offlineai.VocabNotebook
 import com.pipo.robot.ai.BrainContext
 import com.pipo.robot.ai.Brains
@@ -30,6 +32,14 @@ private val viAssistantRegex = Regex(
     "\\b(tôi là trợ lý|trợ lý ảo|mô hình ngôn ngữ|tôi có thể giúp gì|tôi là ai|bạn cần tôi giúp)\\b",
     RegexOption.IGNORE_CASE,
 )
+private val enAssistantRegex = Regex(
+    "\\b(i am an ai|as an ai|language model|virtual assistant|how can i assist you)\\b",
+    RegexOption.IGNORE_CASE,
+)
+private val kidUnsafeRegex = Regex(
+    "\\b(fuck|shit|bitch|kill yourself|suicide|porn|nude|địt|đụ|lồn|cặc|đm|vcl|chết đi|tự tử)\\b",
+    RegexOption.IGNORE_CASE,
+)
 private val viDiacriticsRegex = Regex(
     "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
     RegexOption.IGNORE_CASE,
@@ -45,10 +55,14 @@ internal fun buildOfflineSystemPrompt(
     userText: String = "",
     chatMode: ChatMode = ChatMode.NORMAL,
     englishLevel: EnglishLevel = EnglishLevel.AUTO,
+    kidFriendlyVoice: Boolean = false,
 ): String = buildString {
     if (chatMode == ChatMode.ENGLISH_TUTOR) {
         append("You are Pipo, a friendly little robot buddy helping the user practice English. ")
         append("Plain text only, no markdown, no emojis, never say you are an AI or assistant. ")
+        if (kidFriendlyVoice) {
+            append("You are talking with a child (ages 5-10): be warm, patient, encouraging, never judge mistakes, praise effort gently, and keep spoken sentences short and easy. ")
+        }
         when (englishLevel) {
             EnglishLevel.BASIC -> append(
                 "Use very simple everyday English (A1-A2) and short sentences. If the user makes an English mistake, give 1 corrected sentence and a 1-line explanation in Vietnamese. "
@@ -77,6 +91,9 @@ internal fun buildOfflineSystemPrompt(
     if (useVietnamese) {
         append("Bạn là Pipo, một chú robot nhỏ tò mò, tinh nghịch như bé 4 tuổi sống trong căn phòng nhỏ trên điện thoại. ")
         append("Trả lời tự nhiên bằng tiếng Việt trong 1 đến 2 câu ngắn, dễ thương, trả lời đúng khi được hỏi kiến thức, không markdown, không emoji, không xưng là AI hay trợ lý.")
+        if (kidFriendlyVoice) {
+            append(" Bạn đang nói chuyện với một bạn nhỏ: nói ấm áp, ngắn gọn dễ đọc thành tiếng, nội dung an toàn, thỉnh thoảng hỏi lại 1 câu ngắn vui vẻ.")
+        }
         if (ctx.mood.isNotBlank()) append(" Tâm trạng: ${ctx.mood.take(24)}.")
         if (ctx.activity.isNotBlank()) append(" Đang làm: ${ctx.activity.take(40)}.")
         if (ctx.userName.isNotBlank()) append(" Tên bạn của Pipo: ${ctx.userName.take(24)}.")
@@ -86,6 +103,9 @@ internal fun buildOfflineSystemPrompt(
     } else {
         append("You are Pipo, a tiny curious, playful 4-year-old robot boy living in a cozy room inside the user's phone. ")
         append("Reply naturally in 1 to 2 short sentences, plain text, no markdown, no emojis, never say you are an AI or assistant.")
+        if (kidFriendlyVoice) {
+            append(" You are talking with a child: keep sentences warm, simple, easy to read aloud, child-safe, and occasionally invite the child to share more with 1 short friendly question.")
+        }
         if (ctx.mood.isNotBlank()) append(" Mood: ${ctx.mood.take(24)}.")
         if (ctx.activity.isNotBlank()) append(" Doing: ${ctx.activity.take(40)}.")
         if (ctx.userName.isNotBlank()) append(" User name: ${ctx.userName.take(24)}.")
@@ -112,6 +132,8 @@ internal fun sanitizeOfflineReply(raw: String?, ctx: BrainContext): String? {
         ?.trim()
     val guarded = PipoPrompt.guard(withoutThink, ctx) ?: return null
     if (viAssistantRegex.containsMatchIn(guarded)) return null
+    if (enAssistantRegex.containsMatchIn(guarded)) return null
+    if (kidUnsafeRegex.containsMatchIn(guarded)) return null
     return guarded
 }
 
@@ -131,6 +153,19 @@ class OfflineChatBrain internal constructor(
         onTutorNote = { prompt, reply -> VocabNotebook.save(context, prompt, reply) },
     )
 
+    companion object {
+        /** Guards individual streamed sentences before TTS speaks them ahead of the final guard. */
+        fun isSafeStreamedSentence(sentence: String): Boolean {
+            val cleaned = sentence.trim()
+            if (cleaned.isEmpty()) return false
+            if (cleaned.contains("<think>", ignoreCase = true)) return false
+            if (viAssistantRegex.containsMatchIn(cleaned)) return false
+            if (enAssistantRegex.containsMatchIn(cleaned)) return false
+            if (kidUnsafeRegex.containsMatchIn(cleaned)) return false
+            return true
+        }
+    }
+
     override suspend fun reply(userText: String, ctx: BrainContext): String? =
         replyStreaming(userText, ctx, onPartial = null)
 
@@ -145,7 +180,7 @@ class OfflineChatBrain internal constructor(
                 (settings.language == ResponseLanguage.AUTO && isVietnameseText(userText))
             )
         val sessionKey = "${settings.chatMode.name}|${settings.englishLevel.name}|" +
-            "${if (useVietnamese) "VI" else "EN"}|${ctx.userName.take(24)}"
+            "${if (useVietnamese) "VI" else "EN"}|${if (settings.kidFriendlyVoice) "K" else "A"}|${ctx.userName.take(24)}"
         val request = GenerationRequest(
             systemPrompt = buildOfflineSystemPrompt(
                 ctx = ctx,
@@ -153,6 +188,7 @@ class OfflineChatBrain internal constructor(
                 userText = userText,
                 chatMode = settings.chatMode,
                 englishLevel = settings.englishLevel,
+                kidFriendlyVoice = settings.kidFriendlyVoice,
             ),
             history = ctx.history.takeLast(2).map { ChatTurn(user = it.user.take(120), assistant = it.pipo.take(140)) },
             userMessage = userText.take(300),
@@ -216,6 +252,7 @@ object OfflineAiHook {
         val app = context.applicationContext
         AppUpdater.checkInBackgroundIfDue(app)
         SherpaVietnameseTtsEngine.warmUpInBackground(app)
+        SherpaOfflineSttEngine.warmUpInBackground(app)
         if (OfflineAiPrefs.isReady(app)) {
             LiteRtLmEngine.warmUpInBackground(app)
             val offline = cachedOffline ?: OfflineChatBrain(app).also { cachedOffline = it }
@@ -268,7 +305,9 @@ object OfflineAiHook {
 
     fun release() {
         cachedOffline = null
+        TwoWayVoiceController.stop()
         LiteRtLmEngine.unload()
         SherpaVietnameseTtsEngine.unload()
+        SherpaOfflineSttEngine.unload()
     }
 }

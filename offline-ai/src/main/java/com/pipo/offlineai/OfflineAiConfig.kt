@@ -119,6 +119,12 @@ data class OfflineAiSettings(
     val activeViVoiceName: String? = null,
     val activeViSpeakerId: Int = 0,
     val viSpeechPace: VietnameseSpeechPace = VietnameseSpeechPace.NORMAL,
+    val offlineSttEnabled: Boolean = true,
+    val activeSttModelId: String? = null,
+    val activeSttModelName: String? = null,
+    val sentenceStreamingEnabled: Boolean = true,
+    val bargeInEnabled: Boolean = true,
+    val kidFriendlyVoice: Boolean = true,
 )
 
 /** Persistent store for offline AI settings backed by app-private SharedPreferences. */
@@ -137,6 +143,12 @@ object OfflineAiPrefs {
     private const val KEY_ACTIVE_VI_VOICE_NAME = "active_vi_voice_name"
     private const val KEY_ACTIVE_VI_SPEAKER_ID = "active_vi_speaker_id"
     private const val KEY_VI_SPEECH_PACE = "vi_speech_pace"
+    private const val KEY_OFFLINE_STT_ENABLED = "offline_stt_enabled"
+    private const val KEY_ACTIVE_STT_MODEL_ID = "active_stt_model_id"
+    private const val KEY_ACTIVE_STT_MODEL_NAME = "active_stt_model_name"
+    private const val KEY_SENTENCE_STREAMING_ENABLED = "sentence_streaming_enabled"
+    private const val KEY_BARGE_IN_ENABLED = "barge_in_enabled"
+    private const val KEY_KID_FRIENDLY_VOICE = "kid_friendly_voice"
 
     private val _state = MutableStateFlow(OfflineAiSettings())
     @Volatile
@@ -180,6 +192,12 @@ object OfflineAiPrefs {
             .putString(KEY_ACTIVE_VI_VOICE_NAME, next.activeViVoiceName)
             .putInt(KEY_ACTIVE_VI_SPEAKER_ID, next.activeViSpeakerId.coerceAtLeast(0))
             .putString(KEY_VI_SPEECH_PACE, next.viSpeechPace.name)
+            .putBoolean(KEY_OFFLINE_STT_ENABLED, next.offlineSttEnabled)
+            .putString(KEY_ACTIVE_STT_MODEL_ID, next.activeSttModelId)
+            .putString(KEY_ACTIVE_STT_MODEL_NAME, next.activeSttModelName)
+            .putBoolean(KEY_SENTENCE_STREAMING_ENABLED, next.sentenceStreamingEnabled)
+            .putBoolean(KEY_BARGE_IN_ENABLED, next.bargeInEnabled)
+            .putBoolean(KEY_KID_FRIENDLY_VOICE, next.kidFriendlyVoice)
             .apply()
         _state.value = next
         return next
@@ -214,6 +232,12 @@ object OfflineAiPrefs {
             activeViVoiceName = prefs.getString(KEY_ACTIVE_VI_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
             activeViSpeakerId = prefs.getInt(KEY_ACTIVE_VI_SPEAKER_ID, 0).coerceAtLeast(0),
             viSpeechPace = VietnameseSpeechPace.entries.firstOrNull { it.name == viPaceName } ?: VietnameseSpeechPace.NORMAL,
+            offlineSttEnabled = prefs.getBoolean(KEY_OFFLINE_STT_ENABLED, true),
+            activeSttModelId = prefs.getString(KEY_ACTIVE_STT_MODEL_ID, null)?.takeIf { it.isNotBlank() },
+            activeSttModelName = prefs.getString(KEY_ACTIVE_STT_MODEL_NAME, null)?.takeIf { it.isNotBlank() },
+            sentenceStreamingEnabled = prefs.getBoolean(KEY_SENTENCE_STREAMING_ENABLED, true),
+            bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN_ENABLED, true),
+            kidFriendlyVoice = prefs.getBoolean(KEY_KID_FRIENDLY_VOICE, true),
         )
     }
 }

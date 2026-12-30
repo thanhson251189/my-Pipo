@@ -178,7 +178,7 @@ fun HomeScreen(vm: HomeViewModel, consumeLaunch: () -> LaunchInfo?, onNavigate: 
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     fun mic() {
-        if (vm.listening) { vm.stopListening(); return }
+        if (vm.voiceConvoActive || vm.listening) { vm.stopListening(); return } // my-Pipo:
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startListening()
         else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
@@ -408,7 +408,7 @@ fun HomeScreen(vm: HomeViewModel, consumeLaunch: () -> LaunchInfo?, onNavigate: 
         // ---------------- bottom: chat field or the three little buttons
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(16.dp)) {
             when {
-                vm.listening -> ListeningPill(vm) { vm.stopListening() }
+                vm.voiceConvoActive || vm.listening -> com.pipo.robot.ai.offline.TwoWayVoiceBar(vm = vm, onInterrupt = { vm.interruptAndListen() }, onStop = { vm.stopListening() }) // my-Pipo:
                 webHud -> Unit   // the WebView stage has the composer and quick actions
                 vm.openChat -> ChatField(chatText, { chatText = it }, placeholder = if (vm.away) "Text Pipo…" else "Say something to Pipo…", onSend = {
                     // sent: the keyboard goes away so you can watch him answer (and do it)

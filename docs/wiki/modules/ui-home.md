@@ -1,6 +1,6 @@
 # UI — HomeViewModel và HomeScreen
 
-Trái tim của tầng giao diện, và là file lớn nhất repo: [HomeViewModel.kt](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt) dài **4059 dòng**, một class duy nhất mở ở [**:178**](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt#L178). Đây cũng là chỗ **duy nhất** nối `engine/`, `ai/`, `voice/`, `phone/` với nhau.
+Trái tim của tầng giao diện, và là file lớn nhất repo: [HomeViewModel.kt](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt) dài **4198 dòng**, một class duy nhất mở ở [**:178**](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt#L178). Đây cũng là chỗ **duy nhất** nối `engine/`, `ai/`, `voice/`, `phone/` với nhau.
 
 ## Bản đồ bên trong HomeViewModel
 
@@ -22,7 +22,7 @@ Trái tim của tầng giao diện, và là file lớn nhất repo: [HomeViewMod
 
 [HomeScreen.kt:191](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L191) tính `useUnity = use3d && vm.unityWorld && UnityBridge.available && !unityFailed`, rồi [**:196-198**](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L196-L198) rẽ `UnityStage` → `Stage3D` → `Canvas`. Nhánh `Canvas` vẽ bằng `DrawScope` (`drawRoom` [**:242**](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L242), `drawPipo` [**:270**](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L270), `drawPet` [**:274**](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L274)).
 
-Ở chế độ 2D (`!webHud`), [HomeScreen.kt:394](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L394) gắn thêm `com.pipo.offlineai.OfflineAiStatusPill` ở góc trên trái (hiển thị trạng thái nạp/nghĩ model hoặc nhãn có bản cập nhật mới từ GitHub).
+Ở chế độ 2D (`!webHud`), [HomeScreen.kt:394](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L394) gắn thêm `com.pipo.offlineai.OfflineAiStatusPill` ở góc trên trái (hiển thị trạng thái nạp/nghĩ model hoặc nhãn có bản cập nhật mới từ GitHub). Khi hội thoại giọng nói đang bật, [HomeScreen.kt:411](../../../app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt#L411) hiển thị `TwoWayVoiceBar` (gọi `vm.interruptAndListen()` / `vm.stopListening()` tại [HomeViewModel.kt:3968-3992](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt#L3968-L3992)).
 
 ## Chỗ dễ vấp khi sửa
 
