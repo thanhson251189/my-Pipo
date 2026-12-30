@@ -1,5 +1,7 @@
 package com.pipo.offlineai
 
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 enum class TwoWayVoicePhase {
@@ -127,8 +129,46 @@ private val whisperHallucinations = setOf(
     "♪",
     "cảm ơn các bạn đã theo dõi",
     "cảm ơn bạn đã xem",
+    "cảm ơn các bạn đã xem video",
+    "cảm ơn các bạn đã lắng nghe",
     "hãy subscribe cho kênh",
+    "hãy đăng ký kênh",
+    "đăng ký kênh để không bỏ lỡ",
 )
+
+private val viLocale = Locale.forLanguageTag("vi-VN")
+
+/**
+ * Lowers shouting ALL-CAPS transcripts (e.g. from Zipformer) to sentence case while preserving
+ * short acronyms like "OK" or "AI".
+ */
+internal fun normalizeAllCapsTranscript(text: String): String {
+    var letterCount = 0
+    var hasLower = false
+    var hasNonAscii = false
+    for (ch in text) {
+        if (ch.isLetter()) {
+            letterCount++
+            if (ch.isLowerCase()) {
+                hasLower = true
+                break
+            }
+            if (ch.code > 127) hasNonAscii = true
+        }
+    }
+    if (hasLower || letterCount == 0) return text
+    if (letterCount < 4 && !hasNonAscii) return text
+    val lower = text.lowercase(viLocale)
+    val firstLetterIdx = lower.indexOfFirst { it.isLetter() }
+    if (firstLetterIdx < 0) return lower
+    return buildString(lower.length) {
+        append(lower, 0, firstLetterIdx)
+        append(lower[firstLetterIdx].titlecase(viLocale))
+        if (firstLetterIdx + 1 < lower.length) {
+            append(lower, firstLetterIdx + 1, lower.length)
+        }
+    }
+}
 
 /** Strips Whisper non-speech tags and exact silence hallucinations while keeping short kid answers intact. */
 internal fun cleanAsrTranscript(raw: String): String {
@@ -139,10 +179,32 @@ internal fun cleanAsrTranscript(raw: String): String {
         .replace(multiSpaceRegex, " ")
         .trim()
     if (stripped.isEmpty() || !hasWordCharRegex.containsMatchIn(stripped)) return ""
-    val lower = stripped.lowercase().trimEnd('.', '!', '?', ',')
-    if (stripped.lowercase() in whisperHallucinations || lower in whisperHallucinations) return ""
+    val lower = stripped.lowercase(viLocale).trimEnd('.', '!', '?', ',')
+    if (stripped.lowercase(viLocale) in whisperHallucinations || lower in whisperHallucinations) return ""
     if (lower.startsWith("subtitles by ")) return ""
-    return stripped
+    return normalizeAllCapsTranscript(stripped)
+}
+
+/**
+ * Gently boosts quiet speech and pads leading/trailing silence so ASR models do not clip the
+ * first or last Vietnamese syllables.
+ */
+internal fun prepareSamplesForAsr(samples: FloatArray, sampleRate: Int = 16_000): FloatArray {
+    if (samples.isEmpty()) return samples
+    var peak = 0f
+    for (s in samples) {
+        val a = abs(s)
+        if (a > peak) peak = a
+    }
+    // Avoid amplifying room noise (< 0.015) or distorting speech that is already loud (>= 0.35).
+    val gain = if (peak in 0.015f..0.35f) (0.70f / peak).coerceAtMost(4.0f) else 1.0f
+    val leadPad = sampleRate * 200 / 1000
+    val tailPad = sampleRate * 250 / 1000
+    val out = FloatArray(leadPad + samples.size + tailPad)
+    for (i in samples.indices) {
+        out[leadPad + i] = (samples[i] * gain).coerceIn(-1f, 1f)
+    }
+    return out
 }
 
 internal fun computeRms(samples: FloatArray): Float {

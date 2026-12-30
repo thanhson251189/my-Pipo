@@ -115,6 +115,7 @@ class TwoWayVoiceOnDeviceTest {
                 activeViSpeakerId = 1,
                 chatMode = ChatMode.NORMAL,
                 language = ResponseLanguage.VIETNAMESE,
+                voiceInputLanguage = VoiceInputLanguage.AUTO,
             )
         }
 
@@ -202,6 +203,7 @@ class TwoWayVoiceOnDeviceTest {
                 activeSttModelName = "Zipformer Tiếng Việt 30M (Siêu nhanh)",
                 chatMode = ChatMode.NORMAL,
                 language = ResponseLanguage.VIETNAMESE,
+                voiceInputLanguage = VoiceInputLanguage.AUTO,
             )
         }
         assertTrue(SherpaOfflineSttEngine.isAvailableFor(ctx))
@@ -231,9 +233,29 @@ class TwoWayVoiceOnDeviceTest {
         val text = res.getOrThrow()
         Log.i(tag, "Zipformer VI 30M in ${ms} ms | text=\"$text\"")
         assertTrue("Expected non-blank Zipformer transcript, got \"$text\"", text.isNotBlank())
+        assertTrue(
+            "Expected sentence-case Vietnamese transcript (not ALL-CAPS), got \"$text\"",
+            text.any { it.isLowerCase() },
+        )
 
-        // Verify VI-only model stays usable in ENGLISH_TUTOR + AUTO (so kids can ask in VI)
-        // and falls back cleanly when explicit English voice input is selected.
+        // Quiet speech (0.15x volume) should still be boosted and transcribed accurately.
+        val quietSeg = FloatArray(seg.size) { seg[it] * 0.15f }
+        val quietRes = SherpaOfflineSttEngine.transcribe(ctx, quietSeg, 16_000)
+        assertTrue("Zipformer quiet transcribe failed: ${quietRes.exceptionOrNull()}", quietRes.isSuccess)
+        val quietText = quietRes.getOrThrow()
+        Log.i(tag, "Zipformer VI 30M (quiet 0.15x) | text=\"$quietText\"")
+        assertTrue("Expected non-blank quiet transcript, got \"$quietText\"", quietText.isNotBlank())
+
+        // Short Vietnamese phrase check ("Có ạ").
+        val shortAudio = SherpaVietnameseTtsEngine.synthesize(ctx, "Có ạ", tuned.synthesisSpeed, speakerId = 1).getOrThrow()
+        val short16k = resamplePcm16ToFloat16k(shortAudio.pcm16, shortAudio.sampleRate)
+        val shortSeg = extractSpeechViaVad(ctx, short16k)
+        assertNotNull("Silero VAD did not detect short Vietnamese phrase", shortSeg)
+        val shortText = SherpaOfflineSttEngine.transcribe(ctx, shortSeg!!, 16_000).getOrThrow()
+        Log.i(tag, "Zipformer VI 30M (short) | samples=${shortSeg.size} | text=\"$shortText\"")
+        assertTrue("Expected non-blank short transcript, got \"$shortText\"", shortText.isNotBlank())
+
+        // Verify VI-only model stays usable in ENGLISH_TUTOR + AUTO (so kids can ask in VI).
         OfflineAiPrefs.update(ctx) {
             it.copy(
                 chatMode = ChatMode.ENGLISH_TUTOR,
@@ -245,14 +267,43 @@ class TwoWayVoiceOnDeviceTest {
             "VI-only Zipformer must stay usable in ENGLISH_TUTOR + AUTO for Vietnamese questions",
             SherpaOfflineSttEngine.isAvailableFor(ctx),
         )
+
+        // Verify automatic language routing when both Whisper and Zipformer are installed.
+        val hasWhisper = OfflineSttStorage.resolveInstalled(ctx, "whisper-tiny-multilingual") != null ||
+            OfflineSttStorage.resolveInstalled(ctx, "whisper-base-multilingual") != null
         OfflineAiPrefs.update(ctx) {
             it.copy(voiceInputLanguage = VoiceInputLanguage.ENGLISH)
         }
-        assertFalse(
-            "VI-only Zipformer must report unavailable when explicit English mic input is selected",
-            SherpaOfflineSttEngine.isAvailableFor(ctx),
-        )
-        Log.i(tag, "Zipformer ENGLISH_TUTOR + AUTO & explicit EN fallback guard OK")
+        if (hasWhisper) {
+            assertTrue(
+                "Zipformer + ENGLISH with Whisper installed should route to Whisper",
+                SherpaOfflineSttEngine.isAvailableFor(ctx),
+            )
+            val routedEn = SherpaOfflineSttEngine.resolveEffectiveModel(ctx, OfflineAiPrefs.read(ctx))
+            assertNotNull(routedEn)
+            assertTrue("Expected English routing to pick Whisper, got ${routedEn!!.id}", routedEn.supportsEnglish)
+
+            OfflineAiPrefs.update(ctx) {
+                it.copy(
+                    activeSttModelId = "whisper-tiny-multilingual",
+                    activeSttModelName = "Whisper Tiny (Tiếng Anh nhẹ · Song ngữ)",
+                    voiceInputLanguage = VoiceInputLanguage.VIETNAMESE,
+                )
+            }
+            val routedVi = SherpaOfflineSttEngine.resolveEffectiveModel(ctx, OfflineAiPrefs.read(ctx))
+            assertNotNull(routedVi)
+            assertEquals("Expected Whisper + VN to route to Zipformer", zipId, routedVi!!.id)
+            val routedViText = SherpaOfflineSttEngine.transcribe(ctx, seg, 16_000).getOrThrow()
+            Log.i(tag, "Auto-routed Whisper+VN -> ${routedVi.id} | text=\"$routedViText\"")
+            assertTrue("Expected non-blank routed VI transcript, got \"$routedViText\"", routedViText.isNotBlank())
+            assertTrue("Expected sentence-case routed VI transcript, got \"$routedViText\"", routedViText.any { it.isLowerCase() })
+        } else {
+            assertFalse(
+                "VI-only Zipformer without Whisper must report unavailable for explicit English",
+                SherpaOfflineSttEngine.isAvailableFor(ctx),
+            )
+        }
+        Log.i(tag, "Zipformer routing & ENGLISH_TUTOR guard OK (hasWhisper=$hasWhisper)")
 
         SherpaVietnameseTtsEngine.unload()
         SherpaOfflineSttEngine.unload()

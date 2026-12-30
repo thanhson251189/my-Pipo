@@ -47,8 +47,21 @@ fun VoiceConversationSettingsSection(
     }
     var infoDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    val installedIds = remember(installed) { installed.mapTo(linkedSetOf()) { it.id } }
+    val effectiveModelId = remember(installedIds, settings.activeSttModelId, settings.voiceInputLanguage, settings.language) {
+        SherpaOfflineSttEngine.selectEffectiveSttModelId(settings.activeSttModelId, installedIds, settings)
+    }
+    val effectiveName = remember(effectiveModelId, settings.activeSttModelId, settings.activeSttModelName) {
+        if (effectiveModelId == null) {
+            null
+        } else if (effectiveModelId == settings.activeSttModelId && !settings.activeSttModelName.isNullOrBlank()) {
+            settings.activeSttModelName
+        } else {
+            OfflineSttCatalog.presetById(effectiveModelId)?.name ?: effectiveModelId
+        }
+    }
     val activeInstalled = settings.activeSttModelId != null &&
-        installed.any { it.id == settings.activeSttModelId }
+        settings.activeSttModelId in installedIds
     val statusText = when {
         !settings.offlineSttEnabled ->
             "Đang tắt nghe offline — Pipo dùng micro hệ thống Android (vẫn hỗ trợ đọc ngay theo câu)."
@@ -56,11 +69,20 @@ fun VoiceConversationSettingsSection(
             "Đang nạp model nghe offline..."
         sttStatus is SttEngineStatus.Error ->
             (sttStatus as SttEngineStatus.Error).message
+        effectiveModelId != null && effectiveModelId != settings.activeSttModelId ->
+            "Sẵn sàng nghe offline: $effectiveName (tự động chọn theo ngôn ngữ micro)"
         activeInstalled ->
             "Sẵn sàng nghe offline: ${settings.activeSttModelName ?: settings.activeSttModelId}"
         else ->
             "Chưa cài gói nghe offline — tạm dùng micro hệ thống Android (vẫn hỗ trợ đọc theo câu)."
     }
+    val effectivePreset = effectiveModelId?.let { OfflineSttCatalog.presetById(it) }
+    val targetLang = SherpaOfflineSttEngine.resolveTargetSttLanguage(settings)
+    val shouldRecommendZipformer = settings.offlineSttEnabled &&
+        effectivePreset?.engineType == OfflineSttEngineType.WHISPER &&
+        settings.chatMode == ChatMode.NORMAL &&
+        (targetLang == SherpaOfflineSttEngine.TargetSttLanguage.VIETNAMESE || targetLang == SherpaOfflineSttEngine.TargetSttLanguage.AUTO) &&
+        "zipformer-vi-30m-int8" !in installedIds
 
     Column(
         Modifier
@@ -85,6 +107,14 @@ fun VoiceConversationSettingsSection(
         }
         Spacer(Modifier.height(6.dp))
         Text(statusText, color = mutedColor, style = MaterialTheme.typography.bodyMedium)
+        if (shouldRecommendZipformer) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Gợi ý: Cài thêm Zipformer Tiếng Việt 30M (~33 MB) bên dưới để nhận diện tiếng Việt chính xác hơn — app sẽ tự chọn Zipformer khi nói tiếng Việt.",
+                color = accentColor,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
 
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

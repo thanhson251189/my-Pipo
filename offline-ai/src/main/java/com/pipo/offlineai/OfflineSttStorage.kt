@@ -66,38 +66,38 @@ object OfflineSttCatalog {
 
     val presets: List<OfflineSttPreset> = listOf(
         OfflineSttPreset(
-            id = "whisper-tiny-multilingual",
-            name = "Whisper Tiny (Anh + Việt · Khuyên dùng)",
-            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",
-            approxSizeMb = 111,
-            approxDiskMb = 99,
-            engineType = OfflineSttEngineType.WHISPER,
-            supportsEnglish = true,
-            supportsVietnamese = true,
-            summary = "Nhận diện cả tiếng Anh (rất rõ) lẫn tiếng Việt ngắn. Sau giải nén chỉ giữ bản int8 (~99 MB).",
-            recommended = true,
-        ),
-        OfflineSttPreset(
-            id = "whisper-base-multilingual",
-            name = "Whisper Base (Anh + Việt · Rõ giọng bé)",
-            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2",
-            approxSizeMb = 198,
-            approxDiskMb = 160,
-            engineType = OfflineSttEngineType.WHISPER,
-            supportsEnglish = true,
-            supportsVietnamese = true,
-            summary = "Chính xác hơn với giọng trẻ em ngập ngừng cả Anh lẫn Việt. Sau giải nén giữ bản int8 (~160 MB).",
-        ),
-        OfflineSttPreset(
             id = "zipformer-vi-30m-int8",
-            name = "Zipformer Tiếng Việt 30M (Siêu nhanh)",
+            name = "Zipformer Tiếng Việt 30M (Chuẩn VN · Siêu nhanh)",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09.tar.bz2",
             approxSizeMb = 25,
             approxDiskMb = 33,
             engineType = OfflineSttEngineType.TRANSDUCER,
             supportsEnglish = false,
             supportsVietnamese = true,
-            summary = "Rất nhẹ và chuẩn cho riêng tiếng Việt (~33 MB). Khi chuyển sang Luyện tiếng Anh sẽ tự dùng micro hệ thống Android.",
+            summary = "Nhận diện tiếng Việt chính xác hơn hẳn Whisper, rất nhẹ (~33 MB). Tự phối hợp với Whisper khi chuyển sang Tiếng Anh.",
+            recommended = true,
+        ),
+        OfflineSttPreset(
+            id = "whisper-base-multilingual",
+            name = "Whisper Base (Tiếng Anh tốt · Song ngữ)",
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2",
+            approxSizeMb = 198,
+            approxDiskMb = 160,
+            engineType = OfflineSttEngineType.WHISPER,
+            supportsEnglish = true,
+            supportsVietnamese = true,
+            summary = "Tốt cho Tiếng Anh và giọng bé song ngữ. Nói tiếng Việt nên cài kèm Zipformer 30M (app tự chọn theo ngôn ngữ nói). Sau giải nén giữ bản int8 (~160 MB).",
+        ),
+        OfflineSttPreset(
+            id = "whisper-tiny-multilingual",
+            name = "Whisper Tiny (Tiếng Anh nhẹ · Song ngữ)",
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",
+            approxSizeMb = 111,
+            approxDiskMb = 99,
+            engineType = OfflineSttEngineType.WHISPER,
+            supportsEnglish = true,
+            supportsVietnamese = true,
+            summary = "Tốt cho Tiếng Anh và nhẹ máy (~99 MB int8). Tiếng Việt kém hơn Zipformer; nên cài kèm Zipformer 30M để app tự chọn theo ngôn ngữ.",
         ),
     )
 
@@ -172,6 +172,9 @@ object OfflineSttStorage {
             ?.sortedBy { it.name.lowercase(Locale.ROOT) }
             .orEmpty()
     }
+
+    fun listInstalledIds(context: Context): Set<String> =
+        listInstalled(context).mapTo(linkedSetOf()) { it.id }
 
     fun resolveInstalled(context: Context, preferredId: String?): ResolvedSttFiles? {
         val vadPath = resolveVadPath(context) ?: return null

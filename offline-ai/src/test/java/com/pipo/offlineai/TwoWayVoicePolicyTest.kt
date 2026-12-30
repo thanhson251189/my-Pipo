@@ -60,11 +60,101 @@ class TwoWayVoicePolicyTest {
         assertEquals("", cleanAsrTranscript("(music)"))
         assertEquals("", cleanAsrTranscript("Thank you."))
         assertEquals("", cleanAsrTranscript("Thanks for watching!"))
+        assertEquals("", cleanAsrTranscript("Hãy đăng ký kênh!"))
+        assertEquals("", cleanAsrTranscript("Cảm ơn các bạn đã lắng nghe."))
         assertEquals("", cleanAsrTranscript("  ♪  "))
         assertEquals("chơi đi", cleanAsrTranscript("  [cough] chơi đi  "))
         assertEquals("có", cleanAsrTranscript("có"))
         assertEquals("apple", cleanAsrTranscript("apple"))
         assertEquals("Thank you Pipo!", cleanAsrTranscript("Thank you Pipo!"))
+        assertEquals("Hôm nay bé muốn chơi cùng không", cleanAsrTranscript("HÔM NAY BÉ MUỐN CHƠI CÙNG KHÔNG"))
+        assertEquals("Có", cleanAsrTranscript("CÓ"))
+        assertEquals("OK", cleanAsrTranscript("OK"))
+        assertEquals("AI", cleanAsrTranscript("AI"))
+        assertEquals("Xin chào Pipo", cleanAsrTranscript("Xin chào Pipo"))
+    }
+
+    @Test
+    fun prepareSamplesForAsrPadsSilenceAndBoostsQuietSpeechOnly() {
+        val sampleRate = 16_000
+        val expectedPad = (sampleRate * 200 / 1000) + (sampleRate * 250 / 1000)
+        assertEquals(7_200, expectedPad)
+
+        val quiet010 = FloatArray(1_000) { if (it % 2 == 0) 0.10f else -0.10f }
+        val prepared010 = prepareSamplesForAsr(quiet010, sampleRate)
+        assertEquals(1_000 + expectedPad, prepared010.size)
+        assertEquals(0f, prepared010[0], 0.0001f)
+        assertEquals(0f, prepared010[prepared010.lastIndex], 0.0001f)
+        assertEquals(0.40f, prepared010[3_200], 0.001f)
+
+        val quiet020 = FloatArray(1_000) { 0.20f }
+        val prepared020 = prepareSamplesForAsr(quiet020, sampleRate)
+        assertEquals(0.70f, prepared020[3_200], 0.001f)
+
+        val noise = FloatArray(1_000) { 0.01f }
+        val preparedNoise = prepareSamplesForAsr(noise, sampleRate)
+        assertEquals(0.01f, preparedNoise[3_200], 0.0001f)
+
+        val loud = FloatArray(1_000) { 0.60f }
+        val preparedLoud = prepareSamplesForAsr(loud, sampleRate)
+        assertEquals(0.60f, preparedLoud[3_200], 0.0001f)
+    }
+
+    @Test
+    fun selectEffectiveSttModelIdRoutesByLanguage() {
+        val zipId = "zipformer-vi-30m-int8"
+        val baseId = "whisper-base-multilingual"
+        val tinyId = "whisper-tiny-multilingual"
+        val allThree = setOf(zipId, baseId, tinyId)
+
+        assertEquals(
+            zipId,
+            SherpaOfflineSttEngine.selectEffectiveSttModelId(
+                baseId,
+                allThree,
+                OfflineAiSettings(voiceInputLanguage = VoiceInputLanguage.VIETNAMESE),
+            ),
+        )
+        assertEquals(
+            zipId,
+            SherpaOfflineSttEngine.selectEffectiveSttModelId(
+                tinyId,
+                allThree,
+                OfflineAiSettings(voiceInputLanguage = VoiceInputLanguage.AUTO, language = ResponseLanguage.VIETNAMESE),
+            ),
+        )
+        assertEquals(
+            tinyId,
+            SherpaOfflineSttEngine.selectEffectiveSttModelId(
+                tinyId,
+                allThree,
+                OfflineAiSettings(voiceInputLanguage = VoiceInputLanguage.ENGLISH),
+            ),
+        )
+        assertEquals(
+            baseId,
+            SherpaOfflineSttEngine.selectEffectiveSttModelId(
+                zipId,
+                allThree,
+                OfflineAiSettings(voiceInputLanguage = VoiceInputLanguage.ENGLISH),
+            ),
+        )
+        assertEquals(
+            null,
+            SherpaOfflineSttEngine.selectEffectiveSttModelId(
+                zipId,
+                setOf(zipId),
+                OfflineAiSettings(voiceInputLanguage = VoiceInputLanguage.ENGLISH),
+            ),
+        )
+        assertEquals(
+            baseId,
+            SherpaOfflineSttEngine.selectEffectiveSttModelId(
+                baseId,
+                setOf(baseId, tinyId),
+                OfflineAiSettings(voiceInputLanguage = VoiceInputLanguage.VIETNAMESE),
+            ),
+        )
     }
 
     @Test

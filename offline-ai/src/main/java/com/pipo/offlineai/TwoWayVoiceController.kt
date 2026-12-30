@@ -6,7 +6,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.Vad
@@ -33,7 +32,7 @@ object TwoWayVoiceController {
     private const val SAMPLE_RATE = 16_000
     private const val CHUNK_SAMPLES = 512
     private const val PRE_ROLL_CHUNKS = 18
-    private const val MIN_SEGMENT_SAMPLES = 4_000
+    private const val MIN_SEGMENT_SAMPLES = 2_800
     private const val ACOUSTIC_TAIL_MS = 280L
 
     private val _phase = MutableStateFlow(TwoWayVoicePhase.IDLE)
@@ -205,7 +204,6 @@ object TwoWayVoiceController {
         var vad: Vad? = null
         var record: AudioRecord? = null
         var aec: AcousticEchoCanceler? = null
-        var ns: NoiseSuppressor? = null
         try {
             // Wait for any previous session thread off Main so AudioRecord handles never overlap.
             if (prevThread != null && prevThread !== Thread.currentThread()) {
@@ -253,14 +251,8 @@ object TwoWayVoiceController {
                     Log.w(TAG, "AEC setup failed: ${e.javaClass.simpleName}")
                 }
             }
-            if (NoiseSuppressor.isAvailable()) {
-                runCatching {
-                    ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
-                }.onFailure { e ->
-                    Log.w(TAG, "NoiseSuppressor setup failed: ${e.javaClass.simpleName}")
-                }
-            }
-            Log.i(TAG, "Two-way AudioRecord started: source=$audioSource, hasAec=$hasAec, ns=${ns?.enabled == true}")
+            // Skip platform NoiseSuppressor because it aggressively clips soft Vietnamese consonants.
+            Log.i(TAG, "Two-way AudioRecord started: source=$audioSource, hasAec=$hasAec")
 
             val pcmBuf = ShortArray(CHUNK_SAMPLES)
             val floatBuf = FloatArray(CHUNK_SAMPLES)
@@ -429,7 +421,6 @@ object TwoWayVoiceController {
             }
         } finally {
             if (activeRecord === record) activeRecord = null
-            runCatching { ns?.release() }
             runCatching { aec?.release() }
             runCatching {
                 record?.stop()

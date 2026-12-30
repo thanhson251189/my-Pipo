@@ -1,6 +1,7 @@
 package com.pipo.offlineai
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
@@ -52,14 +53,82 @@ object SherpaOfflineSttEngine {
     @Volatile
     private var loadedLangCode: String? = null
 
+    internal enum class TargetSttLanguage {
+        VIETNAMESE,
+        ENGLISH,
+        AUTO,
+    }
+
+    internal fun resolveTargetSttLanguage(settings: OfflineAiSettings): TargetSttLanguage =
+        when (settings.voiceInputLanguage) {
+            VoiceInputLanguage.VIETNAMESE -> TargetSttLanguage.VIETNAMESE
+            VoiceInputLanguage.ENGLISH -> TargetSttLanguage.ENGLISH
+            VoiceInputLanguage.AUTO -> when (settings.language) {
+                ResponseLanguage.VIETNAMESE -> TargetSttLanguage.VIETNAMESE
+                ResponseLanguage.ENGLISH -> TargetSttLanguage.ENGLISH
+                ResponseLanguage.AUTO -> TargetSttLanguage.AUTO
+            }
+        }
+
+    /**
+     * Routes between installed STT packs by language so Vietnamese prefers a dedicated Zipformer
+     * model when installed while English uses a multilingual Whisper pack (Base before Tiny).
+     */
+    internal fun selectEffectiveSttModelId(
+        activeModelId: String?,
+        installedIds: Set<String>,
+        settings: OfflineAiSettings,
+    ): String? {
+        if (activeModelId == null || activeModelId !in installedIds) return null
+        val activePreset = OfflineSttCatalog.presetById(activeModelId) ?: return null
+        return when (resolveTargetSttLanguage(settings)) {
+            TargetSttLanguage.VIETNAMESE -> {
+                val dedicatedVi = OfflineSttCatalog.presets
+                    .firstOrNull { it.supportsVietnamese && !it.supportsEnglish && it.id in installedIds }
+                    ?.id
+                when {
+                    activePreset.engineType == OfflineSttEngineType.WHISPER && dedicatedVi != null -> dedicatedVi
+                    !activePreset.supportsVietnamese -> dedicatedVi ?: OfflineSttCatalog.presets
+                        .firstOrNull { it.supportsVietnamese && it.id in installedIds }
+                        ?.id
+                    else -> activeModelId
+                }
+            }
+            TargetSttLanguage.ENGLISH -> {
+                if (activePreset.supportsEnglish) {
+                    activeModelId
+                } else {
+                    OfflineSttCatalog.presets
+                        .firstOrNull { it.supportsEnglish && it.id in installedIds }
+                        ?.id
+                }
+            }
+            TargetSttLanguage.AUTO -> activeModelId
+        }
+    }
+
     /** Maps user settings to Whisper language code; empty string enables Whisper auto-detect. */
-    internal fun resolveWhisperLanguageCode(settings: OfflineAiSettings): String = when (settings.voiceInputLanguage) {
-        VoiceInputLanguage.VIETNAMESE -> "vi"
-        VoiceInputLanguage.ENGLISH -> "en"
-        VoiceInputLanguage.AUTO -> when (settings.language) {
-            ResponseLanguage.VIETNAMESE -> "vi"
-            ResponseLanguage.ENGLISH -> "en"
-            ResponseLanguage.AUTO -> ""
+    internal fun resolveWhisperLanguageCode(settings: OfflineAiSettings): String = when (resolveTargetSttLanguage(settings)) {
+        TargetSttLanguage.VIETNAMESE -> "vi"
+        TargetSttLanguage.ENGLISH -> "en"
+        TargetSttLanguage.AUTO -> ""
+    }
+
+    fun resolveEffectiveModel(context: Context, settings: OfflineAiSettings): ResolvedSttFiles? {
+        val app = context.applicationContext
+        val installedIds = OfflineSttStorage.listInstalledIds(app)
+        val effectiveId = selectEffectiveSttModelId(settings.activeSttModelId, installedIds, settings) ?: return null
+        return OfflineSttStorage.resolveInstalled(app, effectiveId)
+    }
+
+    fun resolveEffectiveModelName(context: Context, settings: OfflineAiSettings): String? {
+        val app = context.applicationContext
+        val installedIds = OfflineSttStorage.listInstalledIds(app)
+        val effectiveId = selectEffectiveSttModelId(settings.activeSttModelId, installedIds, settings) ?: return null
+        return if (effectiveId == settings.activeSttModelId && !settings.activeSttModelName.isNullOrBlank()) {
+            settings.activeSttModelName
+        } else {
+            OfflineSttCatalog.presetById(effectiveId)?.name ?: effectiveId
         }
     }
 
@@ -67,24 +136,17 @@ object SherpaOfflineSttEngine {
         val app = context.applicationContext
         val settings = OfflineAiPrefs.read(app)
         if (!settings.offlineSttEnabled) return false
-        val files = OfflineSttStorage.resolveInstalled(app, settings.activeSttModelId) ?: return false
-        val explicitEnglish = settings.voiceInputLanguage == VoiceInputLanguage.ENGLISH ||
-            (settings.voiceInputLanguage == VoiceInputLanguage.AUTO && settings.language == ResponseLanguage.ENGLISH)
-        if (explicitEnglish && !files.supportsEnglish) return false
-        val explicitVietnamese = settings.voiceInputLanguage == VoiceInputLanguage.VIETNAMESE ||
-            (settings.voiceInputLanguage == VoiceInputLanguage.AUTO && settings.language == ResponseLanguage.VIETNAMESE)
-        if (explicitVietnamese && !files.supportsVietnamese) return false
-        return true
+        return resolveEffectiveModel(app, settings) != null
     }
 
     fun warmUpInBackground(context: Context) {
         val app = context.applicationContext
-        if (!isAvailableFor(app)) return
         val settings = OfflineAiPrefs.read(app)
-        val files = OfflineSttStorage.resolveInstalled(app, settings.activeSttModelId) ?: return
+        if (!settings.offlineSttEnabled) return
+        val files = resolveEffectiveModel(app, settings) ?: return
         val langCode = if (files.engineType == OfflineSttEngineType.WHISPER) resolveWhisperLanguageCode(settings) else "vi"
         if (loadedRecognizer != null && loadedModelId == files.id && loadedLangCode == langCode) return
-        val displayName = settings.activeSttModelName ?: files.id
+        val displayName = OfflineSttCatalog.presetById(files.id)?.name ?: settings.activeSttModelName ?: files.id
         warmupExecutor.execute {
             synchronized(lock) {
                 runCatching { ensureLoadedLocked(files, langCode, displayName) }
@@ -102,14 +164,14 @@ object SherpaOfflineSttEngine {
         val vadPath = OfflineSttStorage.resolveVadPath(app)
             ?: return Result.failure(IllegalStateException("Chưa tải file Silero VAD."))
         return try {
-            val threshold = if (kidFriendly) 0.45f else 0.50f
-            val minSilence = if (kidFriendly) 1.2f else 0.75f
+            val threshold = if (kidFriendly) 0.35f else 0.42f
+            val minSilence = if (kidFriendly) 1.15f else 0.70f
             val config = VadModelConfig(
                 sileroVadModelConfig = SileroVadModelConfig(
                     model = vadPath,
                     threshold = threshold,
                     minSilenceDuration = minSilence,
-                    minSpeechDuration = 0.25f,
+                    minSpeechDuration = 0.16f,
                     windowSize = VAD_WINDOW_SIZE,
                     maxSpeechDuration = 15.0f,
                 ),
@@ -163,23 +225,28 @@ object SherpaOfflineSttEngine {
         if (samples.isEmpty()) return Result.success("")
         val app = context.applicationContext
         val settings = OfflineAiPrefs.read(app)
-        val files = OfflineSttStorage.resolveInstalled(app, settings.activeSttModelId)
-            ?: return Result.failure(IllegalStateException("Chưa cài đặt gói nhận diện giọng nói offline."))
+        val files = resolveEffectiveModel(app, settings)
+            ?: return Result.failure(IllegalStateException("Chưa cài đặt gói nhận diện giọng nói offline phù hợp."))
         val langCode = if (files.engineType == OfflineSttEngineType.WHISPER) resolveWhisperLanguageCode(settings) else "vi"
-        val displayName = settings.activeSttModelName ?: files.id
+        val displayName = OfflineSttCatalog.presetById(files.id)?.name ?: settings.activeSttModelName ?: files.id
+        val prepared = prepareSamplesForAsr(samples, sampleRate)
 
         return synchronized(lock) {
             try {
+                val t0 = SystemClock.elapsedRealtime()
                 val recognizer = ensureLoadedLocked(files, langCode, displayName)
                 val stream = recognizer.createStream()
                 val rawText = try {
-                    stream.acceptWaveform(samples, sampleRate)
+                    stream.acceptWaveform(prepared, sampleRate)
                     recognizer.decode(stream)
                     recognizer.getResult(stream).text
                 } finally {
                     runCatching { stream.release() }
                 }
-                Result.success(cleanAsrTranscript(rawText))
+                val cleaned = cleanAsrTranscript(rawText)
+                val elapsedMs = SystemClock.elapsedRealtime() - t0
+                Log.i(TAG, "Sherpa STT model=${files.id} lang=$langCode ms=$elapsedMs chars=${cleaned.length}")
+                Result.success(cleaned)
             } catch (t: Throwable) {
                 Log.w(TAG, "Sherpa offline STT failed: ${t.javaClass.simpleName}: ${t.message}")
                 val msg = "Lỗi nghe offline: ${t.message ?: t.javaClass.simpleName}"
@@ -208,7 +275,7 @@ object SherpaOfflineSttEngine {
                     decoder = files.decoderPath,
                     language = langCode,
                     task = "transcribe",
-                    tailPaddings = 1000,
+                    tailPaddings = 300,
                 ),
                 tokens = files.tokensPath,
                 numThreads = numThreads,
@@ -228,11 +295,20 @@ object SherpaOfflineSttEngine {
                 modelType = "zipformer",
             )
         }
-        val config = OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-            modelConfig = modelConfig,
-            decodingMethod = "greedy_search",
-        )
+        val config = if (files.engineType == OfflineSttEngineType.TRANSDUCER) {
+            OfflineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = modelConfig,
+                decodingMethod = "modified_beam_search",
+                maxActivePaths = 4,
+            )
+        } else {
+            OfflineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = modelConfig,
+                decodingMethod = "greedy_search",
+            )
+        }
         val created = OfflineRecognizer(assetManager = null, config = config)
         loadedRecognizer = created
         loadedModelId = files.id
@@ -264,7 +340,7 @@ object SherpaOfflineSttEngine {
         warmupExecutor.execute {
             synchronized(lock) {
                 val settings = OfflineAiPrefs.read(app)
-                val files = if (isAvailableFor(app)) OfflineSttStorage.resolveInstalled(app, settings.activeSttModelId) else null
+                val files = if (settings.offlineSttEnabled) resolveEffectiveModel(app, settings) else null
                 val langCode = files?.let {
                     if (it.engineType == OfflineSttEngineType.WHISPER) resolveWhisperLanguageCode(settings) else "vi"
                 }
