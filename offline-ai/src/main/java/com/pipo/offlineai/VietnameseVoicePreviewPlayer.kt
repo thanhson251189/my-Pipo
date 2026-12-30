@@ -42,6 +42,9 @@ object VietnameseVoicePreviewPlayer {
     private var activeTrack: AudioTrack? = null
 
     @Volatile
+    private var activeSession: PcmAudioPlayer.StreamingPcmSession? = null
+
+    @Volatile
     private var activeTts: TextToSpeech? = null
 
     fun play(context: Context) {
@@ -66,26 +69,45 @@ object VietnameseVoicePreviewPlayer {
                     isMaleVoice = isMale,
                     paceMultiplier = settings.viSpeechPace.multiplier,
                 )
-                val result = SherpaVietnameseTtsEngine.synthesize(
+                var session: PcmAudioPlayer.StreamingPcmSession? = null
+                val result = SherpaVietnameseTtsEngine.synthesizeStreaming(
                     context = app,
                     text = SAMPLE_TEXT,
                     speed = tuned.synthesisSpeed,
                     speakerId = settings.activeViSpeakerId,
-                )
-                if (gen != generation) return@execute
-                val speech = result.getOrNull()
-                if (speech != null) {
-                    _message.value = "Đang phát bằng Neural offline (${settings.viVoiceStyle.label})."
-                    playPcm(speech.pcm16, speech.sampleRate, tuned.playbackShift, tuned.volume, gen)
-                    if (gen == generation) {
-                        _playing.value = false
+                ) { pcm, sr ->
+                    if (gen != generation) {
+                        session?.cancel()
+                        return@synthesizeStreaming false
                     }
-                } else {
+                    val current = session ?: PcmAudioPlayer.StreamingPcmSession(
+                        sampleRate = (sr * tuned.playbackShift).roundToInt(),
+                        volume = tuned.volume,
+                        onTrackReady = { track ->
+                            if (track != null) activeTrack = track else if (activeTrack != null) activeTrack = null
+                        },
+                        shouldStop = { gen != generation },
+                    ).also {
+                        session = it
+                        activeSession = it
+                        _message.value = "Đang phát bằng Neural offline (${settings.viVoiceStyle.label})."
+                    }
+                    current.enqueue(pcm)
+                    true
+                }
+                val created = session
+                if (created != null) {
+                    if (gen != generation) created.cancel() else created.finishAndAwait()
+                    if (activeSession === created) activeSession = null
+                    if (gen == generation) _playing.value = false
+                } else if (gen == generation && result.isFailure) {
                     main.post {
                         if (gen != generation) return@post
                         _message.value = "Neural offline lỗi, đang chuyển sang giọng Hệ thống..."
                         playWithAndroidTts(app, settings, gen)
                     }
+                } else if (gen == generation) {
+                    _playing.value = false
                 }
             }
         } else {
@@ -96,6 +118,9 @@ object VietnameseVoicePreviewPlayer {
 
     fun stop() {
         generation++
+        val session = activeSession
+        activeSession = null
+        session?.cancel()
         runCatching {
             activeTrack?.pause()
             activeTrack?.flush()

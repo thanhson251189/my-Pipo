@@ -215,6 +215,7 @@ object OfflineAiHook {
     fun resolveBrain(context: Context, onlineAiEnabled: Boolean, current: ChatBrain): ChatBrain {
         val app = context.applicationContext
         AppUpdater.checkInBackgroundIfDue(app)
+        SherpaVietnameseTtsEngine.warmUpInBackground(app)
         if (OfflineAiPrefs.isReady(app)) {
             LiteRtLmEngine.warmUpInBackground(app)
             val offline = cachedOffline ?: OfflineChatBrain(app).also { cachedOffline = it }

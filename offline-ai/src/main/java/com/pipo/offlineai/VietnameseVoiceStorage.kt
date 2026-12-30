@@ -321,6 +321,7 @@ object VietnameseVoiceStorage {
                 activeViSpeakerId = safeSpeakerId,
             )
         }
+        SherpaVietnameseTtsEngine.warmUpInBackground(context)
     }
 
     private suspend fun downloadFile(url: String, target: File, label: String) {

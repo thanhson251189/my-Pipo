@@ -47,6 +47,9 @@ object OfflineVoiceHook {
     @Volatile
     private var activeTrack: AudioTrack? = null
 
+    @Volatile
+    private var activeSession: PcmAudioPlayer.StreamingPcmSession? = null
+
     internal fun pickVietnameseVoice(voices: List<Voice>, preferMale: Boolean = false): Voice? =
         voices
             .filter { it.locale.language == "vi" && "notInstalled" !in it.features.orEmpty() }
@@ -177,31 +180,59 @@ object OfflineVoiceHook {
                 isMaleVoice = isMale,
                 paceMultiplier = settings.viSpeechPace.multiplier,
             )
-            val result = SherpaVietnameseTtsEngine.synthesize(
+            var session: PcmAudioPlayer.StreamingPcmSession? = null
+            var startedPlaying = false
+            val result = SherpaVietnameseTtsEngine.synthesizeStreaming(
                 context = app,
                 text = text,
                 speed = tuned.synthesisSpeed,
                 speakerId = settings.activeViSpeakerId,
-            )
+            ) { pcm, sr ->
+                if (myGen != neuralGeneration || isCancelled()) {
+                    session?.cancel()
+                    return@synthesizeStreaming false
+                }
+                val currentSession = session ?: PcmAudioPlayer.StreamingPcmSession(
+                    sampleRate = (sr * tuned.playbackShift).roundToInt(),
+                    volume = tuned.volume,
+                    onTrackReady = { track ->
+                        if (track != null) activeTrack = track else if (activeTrack != null) activeTrack = null
+                    },
+                    shouldStop = { myGen != neuralGeneration || isCancelled() },
+                ).also {
+                    session = it
+                    activeSession = it
+                    startedPlaying = true
+                }
+                currentSession.enqueue(pcm)
+                true
+            }
+            val created = session
+            if (created != null) {
+                try {
+                    if (myGen != neuralGeneration || isCancelled()) {
+                        created.cancel()
+                    } else {
+                        created.finishAndAwait()
+                    }
+                } catch (e: Exception) {
+                    if (e !is InterruptedException) {
+                        Log.w(TAG, "Neural streaming playback failed: ${e.javaClass.simpleName}")
+                    }
+                } finally {
+                    if (activeSession === created) activeSession = null
+                    onDone()
+                }
+                return@execute
+            }
             if (myGen != neuralGeneration || isCancelled()) {
                 onDone()
                 return@execute
             }
-            val speech = result.getOrNull()
-            if (speech == null || speech.pcm16.isEmpty() || speech.sampleRate <= 0) {
+            if (!startedPlaying || result.isFailure) {
                 Log.w(TAG, "Neural Vietnamese TTS unavailable, falling back to Android TTS")
                 onFallback()
-                return@execute
-            }
-            try {
-                playPcm(speech.pcm16, speech.sampleRate, tuned.playbackShift, tuned.volume) {
-                    myGen != neuralGeneration || isCancelled()
-                }
-            } catch (e: Exception) {
-                if (e !is InterruptedException) {
-                    Log.w(TAG, "Neural playback failed: ${e.javaClass.simpleName}")
-                }
-            } finally {
+            } else {
                 onDone()
             }
         }
@@ -212,30 +243,14 @@ object OfflineVoiceHook {
 
     fun stopNeural() {
         neuralGeneration++
+        val session = activeSession
+        activeSession = null
+        session?.cancel()
         runCatching {
             activeTrack?.pause()
             activeTrack?.flush()
             activeTrack?.stop()
         }
         activeTrack = null
-    }
-
-    private fun playPcm(
-        pcm: ShortArray,
-        baseRate: Int,
-        shift: Float,
-        volume: Float,
-        shouldStop: () -> Boolean,
-    ) {
-        val sr = (baseRate * shift).roundToInt().coerceAtLeast(8_000)
-        PcmAudioPlayer.playMonoPcm16(
-            pcm = pcm,
-            sampleRate = sr,
-            volume = volume,
-            onTrackReady = { track ->
-                if (track != null) activeTrack = track else if (activeTrack != null) activeTrack = null
-            },
-            shouldStop = shouldStop,
-        )
     }
 }

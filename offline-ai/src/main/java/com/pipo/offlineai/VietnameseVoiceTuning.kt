@@ -131,20 +131,22 @@ object VietnameseVoiceTuning {
     }
 
     /**
-     * Converts normalized [-1, 1] float audio into 16-bit PCM with an 8 ms fade-in, a gentle
-     * 45 ms cosine fade-out, and 140 ms trailing silence so endings settle warmly instead of cutting off.
+     * Converts normalized [-1, 1] float samples into 16-bit PCM with an 8 ms fade-in and smooth
+     * cosine fade-out (no trailing silence), suited for streaming sentence chunks.
      */
-    fun floatToPcm16(samples: FloatArray, sampleRate: Int): ShortArray {
+    fun floatToPcm16Chunk(
+        samples: FloatArray,
+        sampleRate: Int,
+        fadeOutMs: Float = 28f,
+    ): ShortArray {
         if (samples.isEmpty()) return ShortArray(0)
         val fadeInSamples = if (sampleRate > 0) min(samples.size / 2, (sampleRate * 0.008f).roundToInt()) else 0
         val fadeOutSamples = if (sampleRate > 0 && samples.size > 2) {
-            min(samples.size / 2, (sampleRate * 0.045f).roundToInt())
+            min(samples.size / 2, (sampleRate * (fadeOutMs / 1000f)).roundToInt())
         } else {
             0
         }
-        val tailSilenceSamples = if (sampleRate > 0) (sampleRate * 0.140f).roundToInt() else 0
-        return ShortArray(samples.size + tailSilenceSamples) { idx ->
-            if (idx >= samples.size) return@ShortArray 0
+        return ShortArray(samples.size) { idx ->
             var v = samples[idx].let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
             if (fadeInSamples > 0 && idx < fadeInSamples) {
                 v *= idx.toFloat() / fadeInSamples
@@ -155,6 +157,20 @@ object VietnameseVoiceTuning {
                 v *= (0.5 * (1.0 + cos(PI * progress))).toFloat()
             }
             (v * Short.MAX_VALUE).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    /**
+     * Converts normalized [-1, 1] float audio into 16-bit PCM with an 8 ms fade-in, a gentle
+     * 45 ms cosine fade-out, and 140 ms trailing silence so endings settle warmly instead of cutting off.
+     */
+    fun floatToPcm16(samples: FloatArray, sampleRate: Int): ShortArray {
+        if (samples.isEmpty()) return ShortArray(0)
+        val body = floatToPcm16Chunk(samples, sampleRate, fadeOutMs = 45f)
+        val tailSilenceSamples = if (sampleRate > 0) (sampleRate * 0.140f).roundToInt() else 0
+        if (tailSilenceSamples <= 0) return body
+        return ShortArray(body.size + tailSilenceSamples) { idx ->
+            if (idx < body.size) body[idx] else 0
         }
     }
 

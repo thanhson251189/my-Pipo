@@ -56,7 +56,7 @@ Người dùng gõ/nói → `HomeViewModel.sendChat` ([HomeViewModel.kt:3334](..
 
 - Khởi tạo app: [PipoApp.kt:12-28](../../app/src/main/java/com/pipo/robot/PipoApp.kt#L12-L28) — nạp debug flags, `AiEndpoints.init`, tạo kênh notification, schedule worker, theo dõi foreground.
 - Activity duy nhất: [MainActivity.kt:28](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L28); bảng màn hình ở [MainActivity.kt:69-78](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L69-L78).
-- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (307 test: 26 ở `:offline-ai`, 281 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
+- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (308 test: 27 ở `:offline-ai`, 281 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
 - Build debug: `./gradlew assembleDebug` — [README.md:287](../../README.md#L287), CI [**:28**](../../.github/workflows/build-apk.yml#L28). Java 17 ([app/build.gradle.kts:78](../../app/build.gradle.kts#L78)).
 - Build release **từ chối chạy** nếu thiếu `keystore.properties` (git-ignored, trỏ tới keystore ngoài repo), trừ khi xin rõ `-Ppipo.unsignedRelease=true` ([app/build.gradle.kts:90-104](../../app/build.gradle.kts#L90-L104)). Trên máy dùng JDK 25, bỏ qua `lintVital*` của AGP 8.7.3 bằng `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`.
 

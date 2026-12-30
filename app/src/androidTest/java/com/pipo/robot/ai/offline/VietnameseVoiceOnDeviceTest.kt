@@ -30,6 +30,7 @@ import com.pipo.offlineai.VietnameseVoiceSettingsSection
 import com.pipo.offlineai.VietnameseVoiceStorage
 import com.pipo.offlineai.VietnameseVoiceStyle
 import com.pipo.offlineai.VietnameseVoiceTuning
+import com.pipo.offlineai.VoiceEngineStatus
 import com.pipo.robot.MainActivity
 import com.pipo.robot.voice.ToddlerVoice
 import android.content.Intent
@@ -431,6 +432,152 @@ class VietnameseVoiceOnDeviceTest {
                 composeView?.let { decor.removeView(it) }
             }
         }
+    }
+
+    @Test
+    fun streamingVietnameseLowFirstChunkLatencyOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val presetId = "cake5-v4-int8"
+        val preset = VietnameseVoiceCatalog.presets.first { it.id == presetId }
+        assertNotNull("Install cake5-v4-int8 first", VietnameseVoiceStorage.resolveInstalled(ctx, presetId))
+
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.NEURAL_OFFLINE,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                viSpeechPace = VietnameseSpeechPace.NORMAL,
+                activeViVoiceId = presetId,
+                activeViVoiceName = preset.name,
+                activeViSpeakerId = 1, // Minh Anh
+            )
+        }
+
+        // Warm up model first (mirrors app launch behavior).
+        val warmTuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 0.05f, isMaleVoice = false,
+        )
+        assertTrue(SherpaVietnameseTtsEngine.synthesize(ctx, "Chào!", warmTuned.synthesisSpeed, speakerId = 1).isSuccess)
+
+        val longReply = "Xin chào bạn nhé! Hôm nay trời nắng rất đẹp, gió thổi mát rượi và Pipo thấy vui lắm luôn. " +
+            "Nếu bạn đang rảnh thì mình cùng chơi một trò chơi nhỏ hoặc nghe Pipo kể một câu chuyện vui về chú mèo nhỏ trên mái nhà nha!"
+
+        var firstChunkMs = -1L
+        var chunkCount = 0
+        var totalSamples = 0
+        var session: PcmAudioPlayer.StreamingPcmSession? = null
+        val start = SystemClock.elapsedRealtime()
+        val res = SherpaVietnameseTtsEngine.synthesizeStreaming(
+            context = ctx,
+            text = longReply,
+            speed = warmTuned.synthesisSpeed,
+            speakerId = 1,
+        ) { pcm, sr ->
+            chunkCount++
+            totalSamples += pcm.size
+            if (firstChunkMs < 0L) {
+                firstChunkMs = SystemClock.elapsedRealtime() - start
+                Log.i(tag, "Streaming first chunk ready in $firstChunkMs ms (size=${pcm.size} samples, sr=$sr)")
+            }
+            val cur = session ?: PcmAudioPlayer.StreamingPcmSession(
+                sampleRate = (sr * warmTuned.playbackShift).toInt(),
+                volume = 0.05f,
+                onTrackReady = {},
+                shouldStop = { false },
+            ).also { session = it }
+            cur.enqueue(pcm)
+            true
+        }
+        val synthTotalMs = SystemClock.elapsedRealtime() - start
+        session?.finishAndAwait()
+        val wallTotalMs = SystemClock.elapsedRealtime() - start
+
+        assertTrue("Streaming synth failed: ${res.exceptionOrNull()}", res.isSuccess)
+        Log.i(
+            tag,
+            "Streaming done: chunks=$chunkCount firstChunkMs=$firstChunkMs synthTotalMs=$synthTotalMs " +
+                "wallTotalMs=$wallTotalMs totalSamples=$totalSamples",
+        )
+        assertTrue("Expected at least 1 chunk", chunkCount >= 1)
+        assertTrue("Expected totalSamples > 50000, got $totalSamples", totalSamples > 50_000)
+        SherpaVietnameseTtsEngine.unload()
+    }
+
+    @Test
+    fun offlineVoiceHookStreamingPlayAndCancelCleanly() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val presetId = "cake5-v4-int8"
+        val preset = VietnameseVoiceCatalog.presets.first { it.id == presetId }
+        assertNotNull("Install cake5-v4-int8 first", VietnameseVoiceStorage.resolveInstalled(ctx, presetId))
+
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.NEURAL_OFFLINE,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                viSpeechPace = VietnameseSpeechPace.NORMAL,
+                activeViVoiceId = presetId,
+                activeViVoiceName = preset.name,
+                activeViSpeakerId = 1, // Minh Anh
+            )
+        }
+
+        val warmStart = SystemClock.elapsedRealtime()
+        SherpaVietnameseTtsEngine.warmUpInBackground(ctx)
+        val warmDeadline = warmStart + 10_000L
+        while (SystemClock.elapsedRealtime() < warmDeadline) {
+            if (SherpaVietnameseTtsEngine.status.value is VoiceEngineStatus.Ready) break
+            Thread.sleep(50L)
+        }
+        assertTrue(
+            "Expected background warm-up Ready, got ${SherpaVietnameseTtsEngine.status.value}",
+            SherpaVietnameseTtsEngine.status.value is VoiceEngineStatus.Ready,
+        )
+        Log.i(tag, "Background warm-up Ready in ${SystemClock.elapsedRealtime() - warmStart} ms")
+
+        // Round 1: short line should play via neural streaming without fallback and finish quickly.
+        val done1 = CountDownLatch(1)
+        var fellBack1 = false
+        val start1 = SystemClock.elapsedRealtime()
+        OfflineVoiceHook.synthesizeAndPlayNeural(
+            context = ctx,
+            text = "Chào bạn! Pipo đây nè.",
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 0.15f,
+            isCancelled = { false },
+            onFallback = { fellBack1 = true; done1.countDown() },
+            onDone = { done1.countDown() },
+        )
+        assertTrue("Short neural line timed out", done1.await(8, TimeUnit.SECONDS))
+        val elapsed1 = SystemClock.elapsedRealtime() - start1
+        assertFalse("Unexpected fallback to Android TTS on round 1", fellBack1)
+        Log.i(tag, "OfflineVoiceHook round 1 finished in $elapsed1 ms (no fallback)")
+        assertTrue("Expected short line to complete < 5000 ms, got $elapsed1 ms", elapsed1 < 5_000L)
+
+        // Round 2: long multi-sentence line cancelled after 500 ms should stop cleanly without deadlock.
+        val done2 = CountDownLatch(1)
+        var cancelledFlag = false
+        val longText = "Hôm nay trời nắng rất đẹp, gió thổi mát rượi và Pipo thấy vui lắm luôn. " +
+            "Nếu bạn đang rảnh thì mình cùng chơi trò chơi nhỏ hoặc nghe Pipo kể chuyện về chú mèo con nhé. " +
+            "Bạn thích nghe chuyện phiêu lưu hay chuyện hài hước hơn nào?"
+        OfflineVoiceHook.synthesizeAndPlayNeural(
+            context = ctx,
+            text = longText,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 0.15f,
+            isCancelled = { cancelledFlag },
+            onFallback = { done2.countDown() },
+            onDone = { done2.countDown() },
+        )
+        Thread.sleep(500L)
+        val cancelStart = SystemClock.elapsedRealtime()
+        cancelledFlag = true
+        OfflineVoiceHook.stopNeural()
+        assertTrue("stopNeural() did not unwind within 1500 ms", done2.await(1_500L, TimeUnit.MILLISECONDS))
+        val stopMs = SystemClock.elapsedRealtime() - cancelStart
+        Log.i(tag, "OfflineVoiceHook round 2 cancel unwound cleanly in $stopMs ms")
+
+        SherpaVietnameseTtsEngine.unload()
     }
 
     private fun writeWav(file: File, pcm: ShortArray, sampleRate: Int) {

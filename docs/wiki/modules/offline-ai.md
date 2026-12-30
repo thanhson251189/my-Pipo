@@ -15,11 +15,11 @@ Module Gradle thư viện độc lập (`com.pipo.offlineai`), cô lập toàn b
 
 ## File chính — giọng đọc tiếng Việt offline
 
-- [VietnameseVoiceTuning.kt:1-168](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoiceTuning.kt#L1-L168) — hàm thuần tính pitch/rate/playbackShift riêng cho giọng nữ/nam tiếng Việt ở Android TTS và Sherpa-ONNX (3 phong cách + `isMaleVoice` + `paceMultiplier` chậm rãi hơn), chuẩn hoá ký hiệu (`°C`, `%`, `...`) và tự thêm `.` cuối câu nếu thiếu, chuyển float → PCM 16-bit có fade-in 8 ms, fade-out cosine 45 ms và 140 ms khoảng lặng đuôi, cùng watchdog động `watchdogMsFor`.
-- [VietnameseVoiceStorage.kt:1-480](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoiceStorage.kt#L1-L480) — catalog 5 gói Piper/VITS tiếng Việt (ưu tiên `cake5-v4-int8` 5 nhân vật và `mailinh-int8` phát hành ở prerelease `tts-voices-v1`, cùng 3 gói `k2-fsa/sherpa-onnx`), tự tải kèm `lexicon-vi.txt` + `vietnamese_tn.fst`, giải nén `.tar.bz2` bỏ `espeak-ng-data/`, kiểm tra chống ZipSlip.
-- [SherpaVietnameseTtsEngine.kt:1-133](../../../offline-ai/src/main/java/com/pipo/offlineai/SherpaVietnameseTtsEngine.kt#L1-L133) — singleton bọc `com.k2fsa.sherpa.onnx.OfflineTts` (`numThreads = 2`, CPU, `lexicon` + `ruleFsts`, `silenceScale = 0.45f`, hỗ trợ `speakerId` multi-speaker được clamp theo `numSpeakers()`), tự nạp lại khi đổi gói giọng và bọc lỗi native an toàn.
-- [PcmAudioPlayer.kt:1-112](../../../offline-ai/src/main/java/com/pipo/offlineai/PcmAudioPlayer.kt#L1-L112) — bộ phát `AudioTrack.MODE_STREAM` dùng chung, ghi khối 4096 mẫu, xả 240 ms khoảng lặng, chờ `playbackHeadPosition` phát hết + 160 ms đuôi và chỉ `pause()/flush()` khi người dùng chủ động ngắt.
-- [VietnameseVoicePreviewPlayer.kt:1-276](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoicePreviewPlayer.kt#L1-L276) — trình phát nghe thử ngay trong Cài đặt dùng `PcmAudioPlayer`, ưu tiên Neural offline (đúng `speakerId` / `isMaleVoice` / `viSpeechPace`) và tự fallback về Android TTS `vi-VN`.
+- [VietnameseVoiceTuning.kt:1-184](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoiceTuning.kt#L1-L184) — hàm thuần tính pitch/rate/playbackShift riêng cho giọng nữ/nam tiếng Việt ở Android TTS và Sherpa-ONNX (3 phong cách + `isMaleVoice` + `paceMultiplier` chậm rãi hơn), chuẩn hoá ký hiệu (`°C`, `%`, `...`) và tự thêm `.` cuối câu nếu thiếu, `floatToPcm16Chunk` (fade-in 8 ms, cosine fade-out) cho streaming, `floatToPcm16` (kèm 140 ms khoảng lặng đuôi), và watchdog động `watchdogMsFor`.
+- [VietnameseVoiceStorage.kt:1-481](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoiceStorage.kt#L1-L481) — catalog 5 gói Piper/VITS tiếng Việt (ưu tiên `cake5-v4-int8` 5 nhân vật và `mailinh-int8` phát hành ở prerelease `tts-voices-v1`, cùng 3 gói `k2-fsa/sherpa-onnx`), tự tải kèm `lexicon-vi.txt` + `vietnamese_tn.fst`, giải nén `.tar.bz2` bỏ `espeak-ng-data/`, kiểm tra chống ZipSlip, tự gọi `SherpaVietnameseTtsEngine.warmUpInBackground` khi kích hoạt gói giọng.
+- [SherpaVietnameseTtsEngine.kt:1-212](../../../offline-ai/src/main/java/com/pipo/offlineai/SherpaVietnameseTtsEngine.kt#L1-L212) — singleton bọc `com.k2fsa.sherpa.onnx.OfflineTts` (tối đa 4 luồng CPU, `lexicon` + `ruleFsts`, `silenceScale = 0.45f`, hỗ trợ `speakerId` multi-speaker được clamp theo `numSpeakers()`), có `warmUpInBackground` nạp ngầm, `synthesizeStreaming` phát từng câu qua `generateWithCallback`, tự nạp lại khi đổi gói giọng và bọc lỗi native an toàn.
+- [PcmAudioPlayer.kt:1-224](../../../offline-ai/src/main/java/com/pipo/offlineai/PcmAudioPlayer.kt#L1-L224) — bộ phát `AudioTrack.MODE_STREAM` dùng chung gồm `playMonoPcm16` (xả 240 ms khoảng lặng, chờ `playbackHeadPosition` phát hết + 160 ms đuôi) và `StreamingPcmSession` song song producer/consumer (xả 380 ms khoảng lặng cuối đoạn), chỉ `pause()/flush()` khi người dùng chủ động ngắt.
+- [VietnameseVoicePreviewPlayer.kt:1-301](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoicePreviewPlayer.kt#L1-L301) — trình phát nghe thử ngay trong Cài đặt dùng `synthesizeStreaming` + `StreamingPcmSession` cho Neural offline (đúng `speakerId` / `isMaleVoice` / `viSpeechPace`) và tự fallback về Android TTS `vi-VN`.
 - [VietnameseVoiceSettingsSection.kt:1-355](../../../offline-ai/src/main/java/com/pipo/offlineai/VietnameseVoiceSettingsSection.kt#L1-L355) — thẻ giao diện **Giọng đọc Tiếng Việt (Offline)** có icon `ⓘ`, chọn nhân vật giọng đọc (`FlowRow`) cho gói multi-speaker, chọn **Tốc độ đọc**, nút nghe thử/dừng và quản lý tải/chọn/xóa gói giọng (`maxLines = 2`).
 
 ## File chính — tự cập nhật GitHub Releases
@@ -36,7 +36,7 @@ Module Gradle thư viện độc lập (`com.pipo.offlineai`), cô lập toàn b
 
 ## Lệnh đặc thù
 
-Chạy unit test riêng cho module (26 test: `ModelStorageTest`, `VocabNotebookTest`, `AppUpdaterTest`, `VietnameseVoiceTuningTest`, `VietnameseVoiceStorageTest`):
+Chạy unit test riêng cho module (27 test: `ModelStorageTest`, `VocabNotebookTest`, `AppUpdaterTest`, `VietnameseVoiceTuningTest`, `VietnameseVoiceStorageTest`):
 
 ```bash
 ./gradlew :offline-ai:testDebugUnitTest

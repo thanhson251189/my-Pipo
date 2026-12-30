@@ -117,6 +117,16 @@ class VietnameseVoiceTuningTest {
     }
 
     @Test
+    fun floatToPcm16ChunkFadesEdgesWithoutTailSilence() {
+        val samples = FloatArray(3000) { if (it % 2 == 0) 0.9f else -0.9f }
+        val chunk = VietnameseVoiceTuning.floatToPcm16Chunk(samples, sampleRate = 22_050)
+        assertEquals(3000, chunk.size)
+        assertEquals(0, chunk.first().toInt())
+        assertEquals(0, chunk.last().toInt())
+        assertTrue(kotlin.math.abs(chunk[1500].toInt()) > 20_000)
+    }
+
+    @Test
     fun maleVoiceNameDetectionIgnoresFemale() {
         assertTrue(VietnameseVoiceTuning.isMaleVietnameseVoiceName("vi-vn-x-vnb-local"))
         assertTrue(VietnameseVoiceTuning.isMaleVietnameseVoiceName("vi-vn-male-network"))
