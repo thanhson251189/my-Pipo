@@ -47,7 +47,12 @@ object SherpaVietnameseTtsEngine {
         return VietnameseVoiceStorage.resolveInstalled(app, settings.activeViVoiceId) != null
     }
 
-    fun synthesize(context: Context, text: String, speed: Float): Result<SynthesizedSpeech> {
+    fun synthesize(
+        context: Context,
+        text: String,
+        speed: Float,
+        speakerId: Int? = null,
+    ): Result<SynthesizedSpeech> {
         val app = context.applicationContext
         val normalized = VietnameseVoiceTuning.normalizeVietnameseForTts(text)
         if (normalized.isEmpty()) {
@@ -57,12 +62,15 @@ object SherpaVietnameseTtsEngine {
         val files = VietnameseVoiceStorage.resolveInstalled(app, settings.activeViVoiceId)
             ?: return Result.failure(IllegalStateException("Chưa cài đặt gói giọng tiếng Việt offline."))
         val displayName = settings.activeViVoiceName ?: files.id
+        val requestedSid = speakerId ?: settings.activeViSpeakerId
 
         return synchronized(lock) {
             try {
                 val tts = ensureLoadedLocked(files, displayName)
                 val safeSpeed = speed.coerceIn(0.6f, 1.4f)
-                val audio = tts.generate(text = normalized, sid = 0, speed = safeSpeed)
+                val maxSid = (tts.numSpeakers() - 1).coerceAtLeast(0)
+                val safeSid = requestedSid.coerceIn(0, maxSid)
+                val audio = tts.generate(text = normalized, sid = safeSid, speed = safeSpeed)
                 if (audio.samples.isEmpty() || audio.sampleRate <= 0) {
                     throw IllegalStateException("Engine không tạo được dữ liệu âm thanh.")
                 }

@@ -23,6 +23,12 @@ import java.net.URL
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
+data class VietnameseVoiceSpeaker(
+    val id: Int,
+    val name: String,
+    val isMale: Boolean = false,
+)
+
 data class VietnameseVoicePreset(
     val id: String,
     val name: String,
@@ -30,6 +36,7 @@ data class VietnameseVoicePreset(
     val approxSizeMb: Int,
     val summary: String,
     val recommended: Boolean = false,
+    val speakers: List<VietnameseVoiceSpeaker> = emptyList(),
 )
 
 data class InstalledVietnameseVoice(
@@ -55,12 +62,33 @@ object VietnameseVoiceCatalog {
 
     val presets: List<VietnameseVoicePreset> = listOf(
         VietnameseVoicePreset(
+            id = "cake5-v4-int8",
+            name = "Cake 5 giọng Việt (Khuyên dùng)",
+            downloadUrl = "https://github.com/thanhson251189/my-Pipo/releases/download/tts-voices-v1/vits-piper-vi_VN-cake5-v4-int8.tar.bz2",
+            approxSizeMb = 15,
+            summary = "1 gói có sẵn 5 giọng (Ngọc Lan, Minh Anh, Quang Huy, Thu Hà, Yến Nhi — MIT), rất rõ dấu; chọn Quang Huy + Bé trai hoặc Yến Nhi/Minh Anh + Bé robot dễ thương rất hợp Pipo.",
+            recommended = true,
+            speakers = listOf(
+                VietnameseVoiceSpeaker(id = 0, name = "Ngọc Lan", isMale = false),
+                VietnameseVoiceSpeaker(id = 1, name = "Minh Anh", isMale = false),
+                VietnameseVoiceSpeaker(id = 2, name = "Quang Huy (Nam)", isMale = true),
+                VietnameseVoiceSpeaker(id = 3, name = "Thu Hà", isMale = false),
+                VietnameseVoiceSpeaker(id = 4, name = "Yến Nhi", isMale = false),
+            ),
+        ),
+        VietnameseVoicePreset(
+            id = "mailinh-int8",
+            name = "Mai Linh (Trẻ trung, dịu)",
+            downloadUrl = "https://github.com/thanhson251189/my-Pipo/releases/download/tts-voices-v1/vits-piper-vi_VN-mailinh-int8.tar.bz2",
+            approxSizeMb = 14,
+            summary = "Giọng nữ trẻ từ bộ Piper_checkpoint (MIT), trong và ấm; hợp phong cách Bé robot dễ thương.",
+        ),
+        VietnameseVoicePreset(
             id = "vais1000-medium-int8",
-            name = "Piper VAIS-1000 int8 (Khuyên dùng)",
+            name = "Piper VAIS-1000 int8",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-vi_VN-vais1000-medium-int8.tar.bz2",
             approxSizeMb = 21,
             summary = "Nhẹ (~21 MB), rõ dấu tiếng Việt, tối ưu tốt cho CPU điện thoại.",
-            recommended = true,
         ),
         VietnameseVoicePreset(
             id = "vais1000-medium",
@@ -77,6 +105,12 @@ object VietnameseVoiceCatalog {
             summary = "Phong cách đọc trầm ấm, gọn nhẹ (~20 MB), phù hợp để thử tông khác.",
         ),
     )
+
+    fun presetById(id: String?): VietnameseVoicePreset? =
+        if (id.isNullOrBlank()) null else presets.firstOrNull { it.id == id }
+
+    fun isSpeakerMale(voiceId: String?, speakerId: Int): Boolean =
+        presetById(voiceId)?.speakers?.firstOrNull { it.id == speakerId }?.isMale == true
 }
 
 /** Downloads, extracts, verifies, and manages offline Piper/VITS Vietnamese voice packs. */
@@ -278,8 +312,14 @@ object VietnameseVoiceStorage {
         if (current.activeViVoiceId != voiceId) {
             SherpaVietnameseTtsEngine.unload()
         }
+        val speakers = VietnameseVoiceCatalog.presetById(voiceId)?.speakers.orEmpty()
+        val safeSpeakerId = if (speakers.any { it.id == current.activeViSpeakerId }) current.activeViSpeakerId else 0
         OfflineAiPrefs.update(context) {
-            it.copy(activeViVoiceId = voiceId, activeViVoiceName = displayName)
+            it.copy(
+                activeViVoiceId = voiceId,
+                activeViVoiceName = displayName,
+                activeViSpeakerId = safeSpeakerId,
+            )
         }
     }
 

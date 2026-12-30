@@ -21,6 +21,21 @@ class VietnameseVoiceStorageTest {
     }
 
     @Test
+    fun catalogIncludesCake5MultiSpeakerAndMaiLinh() {
+        val cake = VietnameseVoiceCatalog.presetById("cake5-v4-int8")
+        assertNotNull(cake)
+        assertTrue(cake!!.recommended)
+        assertTrue(cake.speakers.size == 5)
+        assertTrue(VietnameseVoiceCatalog.isSpeakerMale("cake5-v4-int8", 2))
+        assertFalse(VietnameseVoiceCatalog.isSpeakerMale("cake5-v4-int8", 4))
+
+        val maiLinh = VietnameseVoiceCatalog.presetById("mailinh-int8")
+        assertNotNull(maiLinh)
+        assertTrue(maiLinh!!.speakers.isEmpty())
+        assertFalse(VietnameseVoiceCatalog.isSpeakerMale("mailinh-int8", 0))
+    }
+
+    @Test
     fun archiveFilterSkipsEspeakDataAndKeepsModelFiles() {
         assertTrue(VietnameseVoiceStorage.shouldExtractArchiveEntry("vits-piper-vi_VN-vais1000-medium-int8/vi_VN-vais1000-medium.onnx"))
         assertTrue(VietnameseVoiceStorage.shouldExtractArchiveEntry("vits-piper-vi_VN-vais1000-medium-int8/tokens.txt"))

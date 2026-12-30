@@ -76,16 +76,25 @@ object VietnameseVoiceTuning {
         moodPitch: Float,
         moodRate: Float,
         volume: Float,
+        isMaleVoice: Boolean = false,
     ): NeuralViDelivery {
         val moodDelta = ((moodPitch - 1.65f) / 0.45f).coerceIn(-1f, 1f)
         val safeVolume = volume.coerceIn(0f, 1f)
         return when (style) {
-            VietnameseVoiceStyle.CUTE_ROBOT -> {
+            VietnameseVoiceStyle.CUTE_ROBOT -> if (isMaleVoice) {
+                val shift = (1.30f + moodDelta * 0.04f).coerceIn(1.24f, 1.36f)
+                val speed = (moodRate * 0.96f / shift).coerceIn(0.66f, 1.06f)
+                NeuralViDelivery(synthesisSpeed = speed, playbackShift = shift, volume = safeVolume)
+            } else {
                 val shift = (1.16f + moodDelta * 0.03f).coerceIn(1.12f, 1.20f)
                 val speed = (moodRate * 0.98f / shift).coerceIn(0.72f, 1.10f)
                 NeuralViDelivery(synthesisSpeed = speed, playbackShift = shift, volume = safeVolume)
             }
-            VietnameseVoiceStyle.PLAYFUL_BOY -> {
+            VietnameseVoiceStyle.PLAYFUL_BOY -> if (isMaleVoice) {
+                val shift = (1.36f + moodDelta * 0.04f).coerceIn(1.30f, 1.42f)
+                val speed = (moodRate * 0.98f / shift).coerceIn(0.64f, 1.04f)
+                NeuralViDelivery(synthesisSpeed = speed, playbackShift = shift, volume = safeVolume)
+            } else {
                 val shift = (1.22f + moodDelta * 0.03f).coerceIn(1.18f, 1.26f)
                 val speed = (moodRate * 1.00f / shift).coerceIn(0.72f, 1.10f)
                 NeuralViDelivery(synthesisSpeed = speed, playbackShift = shift, volume = safeVolume)
@@ -129,4 +138,10 @@ object VietnameseVoiceTuning {
     }
 
     fun isMaleVietnameseVoiceName(name: String): Boolean = maleViTokenRegex.containsMatchIn(name)
+
+    /** Scales speech watchdog with text length so long replies are never cut mid-sentence. */
+    fun watchdogMsFor(textLength: Int, paceMs: Long): Long {
+        val byLength = (textLength.coerceAtLeast(0) * 160L).coerceIn(10_000L, 65_000L)
+        return maxOf(paceMs * 2 + 8_000L, byLength + 12_000L)
+    }
 }

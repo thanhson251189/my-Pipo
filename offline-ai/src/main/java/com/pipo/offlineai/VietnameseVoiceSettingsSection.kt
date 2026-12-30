@@ -1,7 +1,12 @@
 package com.pipo.offlineai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +35,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VietnameseVoiceSettingsSection(
     cardColor: Color = Color(0xFF17202A),
@@ -117,6 +124,46 @@ fun VietnameseVoiceSettingsSection(
                 OfflineAiPrefs.update(ctx) { it.copy(viVoiceStyle = style) }
             },
         )
+
+        val activePreset = VietnameseVoiceCatalog.presetById(settings.activeViVoiceId)
+        val activeSpeakers = activePreset?.speakers.orEmpty()
+        if (neuralReady && activeSpeakers.size > 1) {
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Nhân vật giọng đọc", color = textColor, fontWeight = FontWeight.Medium)
+                InfoBadge(
+                    title = "Nhân vật giọng đọc",
+                    body = "Chọn nhân vật trong gói giọng đa người nói. Gợi ý: Yến Nhi hoặc Minh Anh kết hợp Bé robot dễ thương, hoặc Quang Huy (Nam) kết hợp Bé trai tinh nghịch.",
+                    tint = mutedColor,
+                    onShow = { t, b -> infoDialog = t to b },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                activeSpeakers.forEach { speaker ->
+                    val chosen = settings.activeViSpeakerId == speaker.id
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (chosen) accentColor else cardHighlightColor)
+                            .clickable {
+                                OfflineAiPrefs.update(ctx) { it.copy(activeViSpeakerId = speaker.id) }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            speaker.name,
+                            color = if (chosen) Color(0xFF0F2A2A) else textColor,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
 
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

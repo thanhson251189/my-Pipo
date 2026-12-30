@@ -1001,7 +1001,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         is Beat.Act -> curT >= b.secs
         is Beat.Wait -> curT >= b.secs
         is Beat.Say -> if (b.choices.isNotEmpty()) bubble?.id != sayBubbleId || curT > 20f
-        else (sayDone && curT >= sayMin) || curT > sayMin + 6f
+        else (sayDone && curT >= sayMin) || (!voice.speaking && curT > sayMin + 6f) || curT > sayMin + 45f // my-Pipo:
         else -> true
     }
 

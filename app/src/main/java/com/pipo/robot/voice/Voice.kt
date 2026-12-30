@@ -200,22 +200,49 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
                 val pcm = parseWav(file.readBytes()) ?: return@execute
                 if (pcm.data.isEmpty()) return@execute
                 val sr = (pcm.rate * shift).roundToInt() // my-Pipo:
+                val channelMask = if (pcm.channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO // my-Pipo:
+                val minBuf = AudioTrack.getMinBufferSize(sr, channelMask, AudioFormat.ENCODING_PCM_16BIT) // my-Pipo:
+                val bufBytes = maxOf(if (minBuf > 0) minBuf * 2 else sr / 5 * 2 * pcm.channels, 16_384) // my-Pipo:
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr)
-                        .setChannelMask(if (pcm.channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setBufferSizeInBytes(pcm.data.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setChannelMask(channelMask).build())
+                    .setBufferSizeInBytes(bufBytes)
+                    .setTransferMode(AudioTrack.MODE_STREAM) // my-Pipo:
                     .build()
                 try {
-                    track.write(pcm.data, 0, pcm.data.size)
                     track.setVolume(volume)
                     track.play()
-                    if (BuildConfig.DEBUG) Log.d("PipoVoice", "toddler play ${pcm.rate}Hz→${sr}Hz ${pcm.data.size / pcm.channels * 1000L / sr}ms, rendered in ${System.currentTimeMillis() - (renderStart.remove(id) ?: 0L)}ms")
-                    val ms = pcm.data.size / pcm.channels * 1000L / sr + 60
-                    var waited = 0L
-                    while (waited < ms && gen == generation) { Thread.sleep(20); waited += 20 }
-                    track.stop()
+                    var off = 0
+                    while (off < pcm.data.size && gen == generation) {
+                        val count = minOf(4096, pcm.data.size - off)
+                        val written = track.write(pcm.data, off, count, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) break
+                        off += written
+                    }
+                    val totalFrames = (pcm.data.size / pcm.channels).toLong()
+                    if (gen == generation) {
+                        val silence = ShortArray((sr * 180 / 1000) * pcm.channels)
+                        var soff = 0
+                        while (soff < silence.size && gen == generation) {
+                            val sc = minOf(4096, silence.size - soff)
+                            val sw = track.write(silence, soff, sc, AudioTrack.WRITE_BLOCKING)
+                            if (sw <= 0) break
+                            soff += sw
+                        }
+                    }
+                    if (BuildConfig.DEBUG) Log.d("PipoVoice", "toddler play ${pcm.rate}Hz→${sr}Hz ${totalFrames * 1000L / sr}ms, rendered in ${System.currentTimeMillis() - (renderStart.remove(id) ?: 0L)}ms")
+                    val startMs = android.os.SystemClock.elapsedRealtime()
+                    val headStart = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+                    val maxWaitMs = ((totalFrames - headStart).coerceAtLeast(0L) * 1000L / sr) + 2_500L
+                    while (gen == generation) {
+                        val head = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+                        if (head >= totalFrames) break
+                        if (android.os.SystemClock.elapsedRealtime() - startMs >= maxWaitMs) break
+                        Thread.sleep(20)
+                    }
+                    if (gen == generation) Thread.sleep(150)
+                    runCatching { track.pause(); track.flush(); track.stop() }
                 } finally { track.release() }
             } catch (e: Exception) {
                 // no output device, interrupted by stop/shutdown, unreadable file: this line is lost, the next one isn't
@@ -383,8 +410,8 @@ class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
         controller.speak(
             audible = audible,
             silentMs = if (mode == VoiceMode.SILENT) 0L else paceMs,
-            // generous: covers a cold/reconnecting engine (3 s wait) plus rendering and playback
-            watchdogMs = paceMs * 2 + 8_000L,
+            // Scale watchdog with reply length so long offline/neural replies never get cut mid-sentence.
+            watchdogMs = com.pipo.robot.ai.offline.OfflineVoiceHook.watchdogMs(text, paceMs), // my-Pipo:
             play = { done ->
                 // Non-verbal colour on top of the words: a giggle before a laugh line, a sigh before a sigh.
                 when (style) {

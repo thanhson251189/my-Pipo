@@ -111,6 +111,7 @@ data class OfflineAiSettings(
     val viVoiceStyle: VietnameseVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
     val activeViVoiceId: String? = null,
     val activeViVoiceName: String? = null,
+    val activeViSpeakerId: Int = 0,
 )
 
 /** Persistent store for offline AI settings backed by app-private SharedPreferences. */
@@ -127,6 +128,7 @@ object OfflineAiPrefs {
     private const val KEY_VI_VOICE_STYLE = "vi_voice_style"
     private const val KEY_ACTIVE_VI_VOICE_ID = "active_vi_voice_id"
     private const val KEY_ACTIVE_VI_VOICE_NAME = "active_vi_voice_name"
+    private const val KEY_ACTIVE_VI_SPEAKER_ID = "active_vi_speaker_id"
 
     private val _state = MutableStateFlow(OfflineAiSettings())
     @Volatile
@@ -168,6 +170,7 @@ object OfflineAiPrefs {
             .putString(KEY_VI_VOICE_STYLE, next.viVoiceStyle.name)
             .putString(KEY_ACTIVE_VI_VOICE_ID, next.activeViVoiceId)
             .putString(KEY_ACTIVE_VI_VOICE_NAME, next.activeViVoiceName)
+            .putInt(KEY_ACTIVE_VI_SPEAKER_ID, next.activeViSpeakerId.coerceAtLeast(0))
             .apply()
         _state.value = next
         return next
@@ -199,6 +202,7 @@ object OfflineAiPrefs {
             viVoiceStyle = VietnameseVoiceStyle.entries.firstOrNull { it.name == viStyleName } ?: VietnameseVoiceStyle.CUTE_ROBOT,
             activeViVoiceId = prefs.getString(KEY_ACTIVE_VI_VOICE_ID, null)?.takeIf { it.isNotBlank() },
             activeViVoiceName = prefs.getString(KEY_ACTIVE_VI_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
+            activeViSpeakerId = prefs.getInt(KEY_ACTIVE_VI_SPEAKER_ID, 0).coerceAtLeast(0),
         )
     }
 }

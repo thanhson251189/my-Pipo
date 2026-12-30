@@ -2,8 +2,6 @@ package com.pipo.robot.ai.offline
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.AudioFormat
 import android.media.AudioTrack
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -12,8 +10,10 @@ import android.util.Log
 import com.pipo.offlineai.ChatMode
 import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.OfflineAiSettings
+import com.pipo.offlineai.PcmAudioPlayer
 import com.pipo.offlineai.ResponseLanguage
 import com.pipo.offlineai.SherpaVietnameseTtsEngine
+import com.pipo.offlineai.VietnameseVoiceCatalog
 import com.pipo.offlineai.VietnameseVoiceStyle
 import com.pipo.offlineai.VietnameseVoiceTuning
 import com.pipo.robot.voice.TODDLER_RATE
@@ -167,13 +167,20 @@ object OfflineVoiceHook {
                 onDone()
                 return@execute
             }
+            val isMale = VietnameseVoiceCatalog.isSpeakerMale(settings.activeViVoiceId, settings.activeViSpeakerId)
             val tuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
                 style = settings.viVoiceStyle,
                 moodPitch = moodPitch,
                 moodRate = moodRate,
                 volume = volume,
+                isMaleVoice = isMale,
             )
-            val result = SherpaVietnameseTtsEngine.synthesize(app, text, tuned.synthesisSpeed)
+            val result = SherpaVietnameseTtsEngine.synthesize(
+                context = app,
+                text = text,
+                speed = tuned.synthesisSpeed,
+                speakerId = settings.activeViSpeakerId,
+            )
             if (myGen != neuralGeneration || isCancelled()) {
                 onDone()
                 return@execute
@@ -198,9 +205,16 @@ object OfflineVoiceHook {
         }
     }
 
+    fun watchdogMs(text: String, paceMs: Long): Long =
+        VietnameseVoiceTuning.watchdogMsFor(text.length, paceMs)
+
     fun stopNeural() {
         neuralGeneration++
-        runCatching { activeTrack?.stop() }
+        runCatching {
+            activeTrack?.pause()
+            activeTrack?.flush()
+            activeTrack?.stop()
+        }
         activeTrack = null
     }
 
@@ -212,38 +226,14 @@ object OfflineVoiceHook {
         shouldStop: () -> Boolean,
     ) {
         val sr = (baseRate * shift).roundToInt().coerceAtLeast(8_000)
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sr)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setBufferSizeInBytes(pcm.size * 2)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-        activeTrack = track
-        try {
-            track.write(pcm, 0, pcm.size)
-            track.setVolume(volume.coerceIn(0f, 1f))
-            track.play()
-            val ms = pcm.size * 1000L / sr + 60L
-            var waited = 0L
-            while (waited < ms && !shouldStop()) {
-                Thread.sleep(20L)
-                waited += 20L
-            }
-            runCatching { track.stop() }
-        } finally {
-            if (activeTrack === track) activeTrack = null
-            track.release()
-        }
+        PcmAudioPlayer.playMonoPcm16(
+            pcm = pcm,
+            sampleRate = sr,
+            volume = volume,
+            onTrackReady = { track ->
+                if (track != null) activeTrack = track else if (activeTrack != null) activeTrack = null
+            },
+            shouldStop = shouldStop,
+        )
     }
 }

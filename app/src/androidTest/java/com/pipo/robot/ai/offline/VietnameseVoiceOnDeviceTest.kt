@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.pipo.offlineai.OfflineAiPrefs
+import com.pipo.offlineai.PcmAudioPlayer
 import com.pipo.offlineai.SherpaVietnameseTtsEngine
 import com.pipo.offlineai.TransferState
 import com.pipo.offlineai.VietnameseTtsEngine
@@ -121,6 +122,138 @@ class VietnameseVoiceOnDeviceTest {
         assertTrue("Warm synth failed: ${warm.exceptionOrNull()}", warm.isSuccess)
         Log.i(tag, "Neural warm synth OK in ${warmMs} ms | samples=${warm.getOrThrow().pcm16.size}")
 
+        SherpaVietnameseTtsEngine.unload()
+    }
+
+    @Test
+    fun cake5MultiSpeakerAndMaiLinhWorkOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val targets = listOf(
+            "cake5-v4-int8" to listOf(4 to "Yến Nhi", 2 to "Quang Huy (Nam)"),
+            "mailinh-int8" to listOf(0 to "Mai Linh"),
+        )
+        for ((presetId, speakers) in targets) {
+            val preset = VietnameseVoiceCatalog.presets.first { it.id == presetId }
+            if (VietnameseVoiceStorage.resolveInstalled(ctx, presetId) == null) {
+                val dlStart = SystemClock.elapsedRealtime()
+                VietnameseVoiceStorage.downloadPreset(ctx, preset)
+                val deadline = dlStart + 120_000L
+                Thread.sleep(250L)
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    when (val s = VietnameseVoiceStorage.state.value) {
+                        is TransferState.Error -> fail("Download failed for $presetId: ${s.message}")
+                        is TransferState.Working -> Thread.sleep(400L)
+                        TransferState.Idle -> break
+                    }
+                }
+                Log.i(tag, "Downloaded $presetId in ${SystemClock.elapsedRealtime() - dlStart} ms")
+            }
+            val files = VietnameseVoiceStorage.resolveInstalled(ctx, presetId)
+            assertNotNull("Expected installed files for $presetId", files)
+            OfflineAiPrefs.update(ctx) {
+                it.copy(
+                    viTtsEngine = VietnameseTtsEngine.AUTO,
+                    viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                    activeViVoiceId = presetId,
+                    activeViVoiceName = preset.name,
+                    activeViSpeakerId = speakers.first().first,
+                )
+            }
+            for ((sid, label) in speakers) {
+                val isMale = VietnameseVoiceCatalog.isSpeakerMale(presetId, sid)
+                val tuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+                    style = VietnameseVoiceStyle.CUTE_ROBOT,
+                    moodPitch = 1.75f,
+                    moodRate = 1.05f,
+                    volume = 1f,
+                    isMaleVoice = isMale,
+                )
+                val start = SystemClock.elapsedRealtime()
+                val res = SherpaVietnameseTtsEngine.synthesize(
+                    ctx,
+                    "Xin chào! Mình là Pipo, giọng $label nè.",
+                    tuned.synthesisSpeed,
+                    speakerId = sid,
+                )
+                val ms = SystemClock.elapsedRealtime() - start
+                if (res.isFailure) {
+                    fail("Synth failed for $presetId sid=$sid ($label): ${res.exceptionOrNull()?.message}")
+                }
+                val speech = res.getOrThrow()
+                val peak = speech.pcm16.maxOfOrNull { abs(it.toInt()) } ?: 0
+                val sec = speech.pcm16.size.toFloat() / speech.sampleRate.coerceAtLeast(1)
+                Log.i(tag, "$presetId sid=$sid ($label, male=$isMale) OK in ${ms} ms | ${"%.2f".format(sec)} s | peak=$peak")
+                assertTrue("Expected >8000 samples for $presetId sid=$sid", speech.pcm16.size > 8_000)
+                assertTrue("Expected audible waveform for $presetId sid=$sid (peak=$peak)", peak > 500)
+            }
+            SherpaVietnameseTtsEngine.unload()
+        }
+    }
+
+    @Test
+    fun longMultiSentenceVietnameseSynthesizesFullDuration() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val presetId = "cake5-v4-int8"
+        val preset = VietnameseVoiceCatalog.presets.first { it.id == presetId }
+        if (VietnameseVoiceStorage.resolveInstalled(ctx, presetId) == null) {
+            VietnameseVoiceStorage.downloadPreset(ctx, preset)
+            val deadline = SystemClock.elapsedRealtime() + 120_000L
+            Thread.sleep(250L)
+            while (SystemClock.elapsedRealtime() < deadline) {
+                when (val s = VietnameseVoiceStorage.state.value) {
+                    is TransferState.Error -> fail("Download failed: ${s.message}")
+                    is TransferState.Working -> Thread.sleep(400L)
+                    TransferState.Idle -> break
+                }
+            }
+        }
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.AUTO,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                activeViVoiceId = presetId,
+                activeViVoiceName = preset.name,
+                activeViSpeakerId = 4,
+            )
+        }
+        val longReply = "Xin chào bạn nhé! Hôm nay trời nắng rất đẹp, gió thổi mát rượi và Pipo thấy vui lắm luôn. " +
+            "Nếu bạn đang rảnh thì mình cùng chơi một trò chơi nhỏ hoặc nghe Pipo kể một câu chuyện vui về chú mèo nhỏ trên mái nhà nha!"
+        val tuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 0.05f,
+            isMaleVoice = false,
+        )
+        val synthStart = SystemClock.elapsedRealtime()
+        val res = SherpaVietnameseTtsEngine.synthesize(ctx, longReply, tuned.synthesisSpeed, speakerId = 4)
+        val synthMs = SystemClock.elapsedRealtime() - synthStart
+        assertTrue("Long synth failed: ${res.exceptionOrNull()}", res.isSuccess)
+        val speech = res.getOrThrow()
+        val durSec = speech.pcm16.size.toFloat() / speech.sampleRate.coerceAtLeast(1)
+        val playSr = (speech.sampleRate * tuned.playbackShift).toInt()
+        val playDurSec = speech.pcm16.size.toFloat() / playSr.coerceAtLeast(1)
+        Log.i(
+            tag,
+            "Long reply (${longReply.length} chars) synth in ${synthMs} ms | baseDur=${"%.2f".format(durSec)} s | " +
+                "playDur=${"%.2f".format(playDurSec)} s | watchdog=${OfflineVoiceHook.watchdogMs(longReply, 6_000L)} ms",
+        )
+        assertTrue("Expected full multi-sentence audio >= 8 s, got ${durSec} s", durSec >= 8f)
+
+        val playStart = SystemClock.elapsedRealtime()
+        PcmAudioPlayer.playMonoPcm16(
+            pcm = speech.pcm16,
+            sampleRate = playSr,
+            volume = 0.05f,
+            onTrackReady = {},
+            shouldStop = { false },
+        )
+        val playMs = SystemClock.elapsedRealtime() - playStart
+        Log.i(tag, "Long reply MODE_STREAM playback finished in ${playMs} ms (expected ~${(playDurSec * 1000).toInt()} ms)")
+        assertTrue(
+            "Playback returned too early (${playMs} ms < ${(playDurSec * 850).toLong()} ms)",
+            playMs >= (playDurSec * 850).toLong(),
+        )
         SherpaVietnameseTtsEngine.unload()
     }
 
