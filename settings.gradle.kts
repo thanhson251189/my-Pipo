@@ -11,6 +11,15 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // my-Pipo: Official sherpa-onnx Android AAR from GitHub Releases (Apache 2.0)
+        ivy {
+            url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
+            patternLayout {
+                artifact("v[revision]/[artifact]-[revision].[ext]")
+            }
+            metadataSources { artifact() }
+            content { includeGroup("com.k2fsa.sherpa.onnx") }
+        }
         if (file("unity/export/android/unityLibrary/libs").exists()) flatDir { dirs("unity/export/android/unityLibrary/libs") }
     }
 }

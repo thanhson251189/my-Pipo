@@ -8,7 +8,7 @@ Pipo nói và nghe **hoàn toàn trên máy**, không cloud STT/TTS. Phần wake
 - [WakeModel.kt:21-29](../../../app/src/main/java/com/pipo/robot/voice/WakeModel.kt#L21-L29) — `URL_ZIP` [**:22**](../../../app/src/main/java/com/pipo/robot/voice/WakeModel.kt#L22), `SHA256` [**:23**](../../../app/src/main/java/com/pipo/robot/voice/WakeModel.kt#L23), trần dung lượng 60 MB zip / 120 MB sau giải nén; từ chối nếu checksum lệch ([**:68**](../../../app/src/main/java/com/pipo/robot/voice/WakeModel.kt#L68)).
 - [PipoVoiceService.kt:213](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceService.kt#L213) — `inner class Ears : Thread("pipo-ears")`: `AudioRecord` nguồn `VOICE_RECOGNITION`.
 - [CallAssembler.kt:26](../../../app/src/main/java/com/pipo/robot/voice/CallAssembler.kt#L26) — `poll(now)` ([**:91**](../../../app/src/main/java/com/pipo/robot/voice/CallAssembler.kt#L91)); [WakeCommands.kt:88](../../../app/src/main/java/com/pipo/robot/voice/WakeCommands.kt#L88) `bestWake`.
-- [Voice.kt:332](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L332) — `class PipoVoice(ctx, focus)`: cổng duy nhất để Pipo nói; [SpeechInput](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L386) cho micro chat.
+- [Voice.kt:355](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L355) — `class PipoVoice(ctx, focus)`: cổng duy nhất để Pipo nói; [SpeechInput](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L409) cho micro chat.
 - [VoicePolicy.kt:13](../../../app/src/main/java/com/pipo/robot/voice/VoicePolicy.kt#L13) — ma trận "có được cầm mic không".
 - [PipoVoiceListener.kt:27](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceListener.kt#L27) — trạng thái + token bàn giao.
 
@@ -16,19 +16,19 @@ Pipo nói và nghe **hoàn toàn trên máy**, không cloud STT/TTS. Phần wake
 
 Model Vosk nạp ở [PipoVoiceService.kt:167](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceService.kt#L167), rồi [**:224-226**](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceService.kt#L224-L226) mở ba `Recognizer` trên cùng một luồng audio: `name` (top-3 cho "Pipo"), `commands` (grammar lệnh + tên app), và `words` (lời tự do). `CallAssembler.poll(now)` ([PipoVoiceService.kt:268](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceService.kt#L268)) chỉ chốt utterance khi 2/3 recogniser đồng ý.
 
-Riêng micro bấm tay trong khung chat (`SpeechInput`, [Voice.kt:386](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L386)), [Voice.kt:465](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L465) gọi `OfflineVoiceHook.configureRecognizerIntent(ctx, intent)` để đặt `en-US` (khi ở chế độ Luyện tiếng Anh/English) hoặc `vi-VN` (khi ở chế độ Tiếng Việt).
+Riêng micro bấm tay trong khung chat (`SpeechInput`, [Voice.kt:409](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L409)), [Voice.kt:488](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L488) gọi `OfflineVoiceHook.configureRecognizerIntent(ctx, intent)` để đặt `en-US` (khi ở chế độ Luyện tiếng Anh/English) hoặc `vi-VN` (khi ở chế độ Tiếng Việt).
 
-## Chuỗi nói: hai engine, một cổng (+ hook song ngữ)
+## Chuỗi nói: hai engine, một cổng (+ hook song ngữ & Neural offline)
 
-`PipoVoice.speak` ([Voice.kt:352-378](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L352-L378)) chọn engine ở [**:373-374**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L373-L374):
+`PipoVoice.speak` ([Voice.kt:375-397](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L375-L397)) chọn engine ở [**:396-397**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L396-L397):
 
 ```kotlin
 if (mode == VoiceMode.SPOKEN && (tts.available || !tts.ready)) tts.speak(text, mood, done)
 else babble.speak(text, mood, done)
 ```
 
-- `AndroidTtsVoice` ([Voice.kt:93](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L93)) — system `TextToSpeech`. Lưu `defaultEnglishVoice` ([**:99**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L99), [**:167**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L167)) và gọi `OfflineVoiceHook.prepareVoiceFor(t, spoken, defaultEnglishVoice)` ([**:248**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L248)) trước khi phát để tự chuyển giọng tiếng Việt/Anh theo nội dung câu.
-- `BabbleVoice` ([Voice.kt:283](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L283)) — tiếng "bíp bíp" theo âm tiết không cần TTS.
+- `AndroidTtsVoice` ([Voice.kt:93](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L93)) — chấp nhận máy sẵn sàng nếu có `Locale.US` hoặc `vi-VN` qua `OfflineVoiceHook.hasVietnameseVoiceAvailable` ([**:164**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L164)). Khi nói tiếng Việt và đã có gói Neural, `speak` ([**:230-248**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L230-L248)) ưu tiên `OfflineVoiceHook.synthesizeAndPlayNeural` và tự rơi về `speakWithAndroidTts` ([**:250**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L250)) nếu lỗi. Nhánh Android lưu `defaultEnglishVoice` ([**:99**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L99), [**:169**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L169)), gọi `OfflineVoiceHook.prepareVoiceFor` ([**:265-267**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L265-L267)) để chuyển ngôn ngữ + dùng `playbackShift` riêng ([**:134-135**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L134-L135), [**:202**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L202)), và ngắt luồng Neural khi `stop()` ([**:289**](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L289)).
+- `BabbleVoice` ([Voice.kt:306](../../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L306)) — tiếng "bíp bíp" theo âm tiết không cần TTS.
 - `SoundSynth` ([SoundSynth.kt:18](../../../app/src/main/java/com/pipo/robot/voice/SoundSynth.kt#L18)) và `ToddlerVoice` ([ToddlerVoice.kt:13](../../../app/src/main/java/com/pipo/robot/voice/ToddlerVoice.kt#L13)) xử lý hiệu ứng và giọng trẻ con cho nhánh TTS.
 - `SpeechController` ([SpeechController.kt:32](../../../app/src/main/java/com/pipo/robot/voice/SpeechController.kt#L32)) lo audio focus + watchdog.
 

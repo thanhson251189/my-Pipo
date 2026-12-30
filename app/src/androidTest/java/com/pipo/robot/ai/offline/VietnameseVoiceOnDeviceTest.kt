@@ -1,0 +1,213 @@
+package com.pipo.robot.ai.offline
+
+import android.os.Bundle
+import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.pipo.offlineai.OfflineAiPrefs
+import com.pipo.offlineai.SherpaVietnameseTtsEngine
+import com.pipo.offlineai.TransferState
+import com.pipo.offlineai.VietnameseTtsEngine
+import com.pipo.offlineai.VietnameseVoiceCatalog
+import com.pipo.offlineai.VietnameseVoiceStorage
+import com.pipo.offlineai.VietnameseVoiceStyle
+import com.pipo.offlineai.VietnameseVoiceTuning
+import com.pipo.robot.voice.ToddlerVoice
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+@RunWith(AndroidJUnit4::class)
+class VietnameseVoiceOnDeviceTest {
+    private val tag = "PipoVoiceTest"
+
+    @Test
+    fun neuralVietnameseDownloadAndSynthesizeWorksOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val preset = VietnameseVoiceCatalog.presets.first { it.id == "vais1000-medium-int8" }
+
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.AUTO,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+            )
+        }
+
+        if (VietnameseVoiceStorage.resolveInstalled(ctx, preset.id) == null) {
+            val dlStart = SystemClock.elapsedRealtime()
+            VietnameseVoiceStorage.downloadPreset(ctx, preset)
+            val deadline = dlStart + 120_000L
+            // Wait until download coroutine transitions to Working (if started async) and back to Idle/Error.
+            Thread.sleep(250L)
+            while (SystemClock.elapsedRealtime() < deadline) {
+                when (val s = VietnameseVoiceStorage.state.value) {
+                    is TransferState.Error -> fail("Voice download failed: ${s.message}")
+                    is TransferState.Working -> Thread.sleep(400L)
+                    TransferState.Idle -> break
+                }
+            }
+            Log.i(tag, "Voice pack download finished in ${SystemClock.elapsedRealtime() - dlStart} ms")
+        }
+
+        val files = VietnameseVoiceStorage.resolveInstalled(ctx, preset.id)
+        assertNotNull("Expected installed files for ${preset.id}", files)
+        files!!
+        Log.i(
+            tag,
+            "Resolved voice files: model=${File(files.modelPath).name} (${File(files.modelPath).length()} B), " +
+                "tokens=${File(files.tokensPath).length()} B, lexicon=${File(files.lexiconPath).length()} B, " +
+                "fst=${files.ruleFstPath?.let { File(it).name } ?: "none"}",
+        )
+        assertTrue(File(files.modelPath).isFile)
+        assertTrue(File(files.tokensPath).isFile)
+        assertTrue(File(files.lexiconPath).isFile)
+
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.AUTO,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                activeViVoiceId = preset.id,
+                activeViVoiceName = preset.name,
+            )
+        }
+
+        assertTrue(OfflineVoiceHook.shouldUseNeuralVietnamese(ctx, "Xin chào! Mình là Pipo."))
+
+        val tuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+        )
+        val synthStart = SystemClock.elapsedRealtime()
+        val result = SherpaVietnameseTtsEngine.synthesize(
+            ctx,
+            "Xin chào! Hôm nay trời 30°C, giảm 20% nhé.",
+            tuned.synthesisSpeed,
+        )
+        val synthMs = SystemClock.elapsedRealtime() - synthStart
+        if (result.isFailure) {
+            val err = result.exceptionOrNull()
+            fail("Sherpa Vietnamese TTS synthesize failed: ${err?.javaClass?.simpleName}: ${err?.message}")
+        }
+        val speech = result.getOrThrow()
+        val durationSec = speech.pcm16.size.toFloat() / speech.sampleRate.coerceAtLeast(1)
+        val peak = speech.pcm16.maxOfOrNull { abs(it.toInt()) } ?: 0
+        Log.i(
+            tag,
+            "Neural synth OK in ${synthMs} ms | sampleRate=${speech.sampleRate} Hz | " +
+                "samples=${speech.pcm16.size} | duration=${"%.2f".format(durationSec)} s | peak=$peak",
+        )
+        assertTrue("Expected positive sample rate, got ${speech.sampleRate}", speech.sampleRate > 0)
+        assertTrue("Expected >8000 samples, got ${speech.pcm16.size}", speech.pcm16.size > 8_000)
+        assertTrue("Expected audible waveform (peak > 500), got peak=$peak", peak > 500)
+
+        // Warm call should reuse the loaded model and be faster.
+        val warmStart = SystemClock.elapsedRealtime()
+        val warm = SherpaVietnameseTtsEngine.synthesize(ctx, "Cảm ơn bạn nha!", tuned.synthesisSpeed)
+        val warmMs = SystemClock.elapsedRealtime() - warmStart
+        assertTrue("Warm synth failed: ${warm.exceptionOrNull()}", warm.isSuccess)
+        Log.i(tag, "Neural warm synth OK in ${warmMs} ms | samples=${warm.getOrThrow().pcm16.size}")
+
+        SherpaVietnameseTtsEngine.unload()
+    }
+
+    @Test
+    fun androidVietnameseTtsTuningAndFallbackCheck() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val initLatch = CountDownLatch(1)
+        var initStatus = TextToSpeech.ERROR
+        var tts: TextToSpeech? = null
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            tts = TextToSpeech(ctx) { status ->
+                initStatus = status
+                initLatch.countDown()
+            }
+        }
+        try {
+            assertTrue("TTS init timed out", initLatch.await(10, TimeUnit.SECONDS))
+            val engine = tts!!
+            Log.i(tag, "Android TTS initStatus=$initStatus defaultEngine=${engine.defaultEngine}")
+            if (initStatus == TextToSpeech.SUCCESS) {
+                val hasVi = OfflineVoiceHook.hasVietnameseVoiceAvailable(engine)
+                val viVoices = runCatching {
+                    engine.voices?.filter { it.locale.language == "vi" }?.map {
+                        "${it.name}(net=${it.isNetworkConnectionRequired},q=${it.quality},feat=${it.features})"
+                    }
+                }.getOrNull().orEmpty()
+                Log.i(tag, "Android TTS hasVi=$hasVi voices=$viVoices")
+
+                val viPrepared = OfflineVoiceHook.prepareVoiceFor(
+                    ctx,
+                    engine,
+                    "Chào bạn, trời hôm nay đẹp quá!",
+                    defaultEnglishVoice = null,
+                    moodPitch = 1.75f,
+                    moodRate = 1.05f,
+                    volume = 1f,
+                )
+                Log.i(tag, "VI prepared: $viPrepared")
+                assertTrue(viPrepared.isVietnamese)
+                assertTrue("Expected VI shift < 1.25f, got ${viPrepared.playbackShift}", viPrepared.playbackShift < 1.25f)
+
+                val enPrepared = OfflineVoiceHook.prepareVoiceFor(
+                    ctx,
+                    engine,
+                    "Hello friend!",
+                    defaultEnglishVoice = null,
+                    moodPitch = 1.75f,
+                    moodRate = 1.05f,
+                    volume = 1f,
+                )
+                Log.i(tag, "EN prepared: $enPrepared")
+                assertFalse(enPrepared.isVietnamese)
+                assertEquals(ToddlerVoice.SHIFT, enPrepared.playbackShift, 0.001f)
+
+                if (hasVi) {
+                    OfflineVoiceHook.prepareVoiceFor(
+                        ctx,
+                        engine,
+                        "Xin chào Pipo!",
+                        defaultEnglishVoice = null,
+                        moodPitch = 1.75f,
+                        moodRate = 1.05f,
+                        volume = 1f,
+                    )
+                    val outFile = File(ctx.cacheDir, "pipo_vi_test_${UUID.randomUUID()}.wav")
+                    val doneLatch = CountDownLatch(1)
+                    var synthErr = false
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) { doneLatch.countDown() }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) { synthErr = true; doneLatch.countDown() }
+                        override fun onError(utteranceId: String?, errorCode: Int) { synthErr = true; doneLatch.countDown() }
+                    })
+                    val uttId = UUID.randomUUID().toString()
+                    val code = engine.synthesizeToFile("Xin chào Pipo!", Bundle(), outFile, uttId)
+                    assertEquals(TextToSpeech.SUCCESS, code)
+                    assertTrue("Android TTS WAV render timed out", doneLatch.await(10, TimeUnit.SECONDS))
+                    assertFalse("Android TTS synthesizeToFile returned error", synthErr)
+                    Log.i(tag, "Android TTS VI WAV rendered: ${outFile.length()} bytes")
+                    assertTrue("Expected WAV > 1 KB, got ${outFile.length()}", outFile.length() > 1024L)
+                    outFile.delete()
+                }
+            }
+        } finally {
+            runCatching { tts?.stop(); tts?.shutdown() }
+        }
+    }
+}

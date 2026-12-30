@@ -33,6 +33,9 @@ kotlin {
 dependencies {
     // Pin 0.19.1: 0.20+ ships Java 25 bytecode (major 69), which AGP 8.7.3's D8 cannot dex.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    // Static-linked onnxruntime avoids libonnxruntime.so conflicts with other native libraries.
+    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)

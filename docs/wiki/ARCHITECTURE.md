@@ -47,16 +47,16 @@ Người dùng gõ/nói → `HomeViewModel.sendChat` ([HomeViewModel.kt:3334](..
 
 ## Chiều phụ thuộc (đã kiểm chứng)
 
-- `:offline-ai` độc lập hoàn toàn, được `:app` khai báo ở [settings.gradle.kts:19](../../settings.gradle.kts#L19) và [app/build.gradle.kts:133](../../app/build.gradle.kts#L133).
+- `:offline-ai` độc lập hoàn toàn, được `:app` khai báo ở [settings.gradle.kts:28](../../settings.gradle.kts#L28) và [app/build.gradle.kts:133](../../app/build.gradle.kts#L133).
 - `engine/` → `ui/` và `ai/`: **0 import**; engine nhận thẳng `PipoState` (ví dụ [BehaviorEngine.kt:289](../../app/src/main/java/com/pipo/robot/engine/BehaviorEngine.kt#L289)).
 - Vòng thật duy nhất: [PipoRepository.kt:4-5](../../app/src/main/java/com/pipo/robot/data/PipoRepository.kt#L4-L5) import `engine.DAY`/`engine.Personality` nên `data ↔ engine-core` hai chiều.
-- `voice/`, `notify/`, `lock/`, `phone/` không import `ui/`; `Voice.kt` chỉ gọi sang `OfflineVoiceHook` ([Voice.kt:248](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L248), [**:465**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L465)).
+- `voice/`, `notify/`, `lock/`, `phone/` không import `ui/`; `Voice.kt` chỉ gọi sang `OfflineVoiceHook` ([Voice.kt:164](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L164), [**:233-235**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L233-L235), [**:265-267**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L265-L267), [**:289**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L289), [**:488**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L488)).
 
 ## Điểm vào và lệnh
 
 - Khởi tạo app: [PipoApp.kt:12-28](../../app/src/main/java/com/pipo/robot/PipoApp.kt#L12-L28) — nạp debug flags, `AiEndpoints.init`, tạo kênh notification, schedule worker, theo dõi foreground.
 - Activity duy nhất: [MainActivity.kt:28](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L28); bảng màn hình ở [MainActivity.kt:69-78](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L69-L78).
-- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (292 test: 13 ở `:offline-ai`, 279 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
+- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (305 test: 24 ở `:offline-ai`, 281 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
 - Build debug: `./gradlew assembleDebug` — [README.md:287](../../README.md#L287), CI [**:28**](../../.github/workflows/build-apk.yml#L28). Java 17 ([app/build.gradle.kts:78](../../app/build.gradle.kts#L78)).
 - Build release **từ chối chạy** nếu thiếu `keystore.properties` (git-ignored, trỏ tới keystore ngoài repo), trừ khi xin rõ `-Ppipo.unsignedRelease=true` ([app/build.gradle.kts:90-104](../../app/build.gradle.kts#L90-L104)). Trên máy dùng JDK 25, bỏ qua `lintVital*` của AGP 8.7.3 bằng `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`.
 
@@ -68,7 +68,7 @@ Theo [AGENTS.md](../../AGENTS.md), fork chỉ làm việc trong `app/` và `:off
 | --- | --- |
 | `server/` | Worker Cloudflare giữ API key Gemini/Groq thay cho APK |
 | `web/` | Bản Three.js chạy trình duyệt của thế giới Pipo ([web/index.html:7](../../web/index.html#L7)) |
-| `unity/` | Project Unity xuất `:unityLibrary` tuỳ chọn ([settings.gradle.kts:22-24](../../settings.gradle.kts#L22-L24)) |
+| `unity/` | Project Unity xuất `:unityLibrary` tuỳ chọn ([settings.gradle.kts:31-34](../../settings.gradle.kts#L31-L34)) |
 | `tools/` | `stage-preview`: chạy `assets/stage/` trên trình duyệt desktop |
 | `art/` | Model Blender nguồn cho `assets/stage/` |
 | `launch/`, `launch_tracker/`, `simulation_1000/`, `simulation_25k_5yr/` | Tài liệu launch, tracker Python, mô phỏng |

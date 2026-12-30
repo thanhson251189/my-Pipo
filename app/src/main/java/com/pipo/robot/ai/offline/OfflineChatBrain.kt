@@ -12,6 +12,7 @@ import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.OfflineAiSettings
 import com.pipo.offlineai.OfflineTextEngine
 import com.pipo.offlineai.ResponseLanguage
+import com.pipo.offlineai.SherpaVietnameseTtsEngine
 import com.pipo.offlineai.VocabNotebook
 import com.pipo.robot.ai.BrainContext
 import com.pipo.robot.ai.Brains
@@ -267,5 +268,6 @@ object OfflineAiHook {
     fun release() {
         cachedOffline = null
         LiteRtLmEngine.unload()
+        SherpaVietnameseTtsEngine.unload()
     }
 }

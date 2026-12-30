@@ -464,6 +464,13 @@ fun OfflineAiSettingsSection(
             )
         }
     }
+    VietnameseVoiceSettingsSection(
+        cardColor = cardColor,
+        cardHighlightColor = cardHighlightColor,
+        accentColor = accentColor,
+        textColor = textColor,
+        mutedColor = mutedColor,
+    )
     AppUpdateSettingsSection(
         cardColor = cardColor,
         cardHighlightColor = cardHighlightColor,
@@ -504,7 +511,7 @@ internal fun InfoBadge(
 }
 
 @Composable
-private fun <T> SegmentedChoice(
+internal fun <T> SegmentedChoice(
     options: List<T>,
     selected: T,
     label: (T) -> String,

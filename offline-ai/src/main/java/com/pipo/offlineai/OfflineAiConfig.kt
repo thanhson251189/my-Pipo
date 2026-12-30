@@ -28,6 +28,18 @@ enum class EnglishLevel(val label: String) {
     INTERMEDIATE("Trung cấp"),
 }
 
+enum class VietnameseTtsEngine(val label: String) {
+    AUTO("Tự động"),
+    NEURAL_OFFLINE("Neural offline"),
+    ANDROID_TTS("Hệ thống"),
+}
+
+enum class VietnameseVoiceStyle(val label: String) {
+    CUTE_ROBOT("Bé robot dễ thương"),
+    PLAYFUL_BOY("Bé trai tinh nghịch"),
+    NATURAL("Tự nhiên"),
+}
+
 data class ModelPreset(
     val id: String,
     val name: String,
@@ -95,6 +107,10 @@ data class OfflineAiSettings(
     val language: ResponseLanguage = ResponseLanguage.AUTO,
     val chatMode: ChatMode = ChatMode.NORMAL,
     val englishLevel: EnglishLevel = EnglishLevel.AUTO,
+    val viTtsEngine: VietnameseTtsEngine = VietnameseTtsEngine.AUTO,
+    val viVoiceStyle: VietnameseVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+    val activeViVoiceId: String? = null,
+    val activeViVoiceName: String? = null,
 )
 
 /** Persistent store for offline AI settings backed by app-private SharedPreferences. */
@@ -107,6 +123,10 @@ object OfflineAiPrefs {
     private const val KEY_LANGUAGE = "language"
     private const val KEY_CHAT_MODE = "chat_mode"
     private const val KEY_ENGLISH_LEVEL = "english_level"
+    private const val KEY_VI_TTS_ENGINE = "vi_tts_engine"
+    private const val KEY_VI_VOICE_STYLE = "vi_voice_style"
+    private const val KEY_ACTIVE_VI_VOICE_ID = "active_vi_voice_id"
+    private const val KEY_ACTIVE_VI_VOICE_NAME = "active_vi_voice_name"
 
     private val _state = MutableStateFlow(OfflineAiSettings())
     @Volatile
@@ -144,6 +164,10 @@ object OfflineAiPrefs {
             .putString(KEY_LANGUAGE, next.language.name)
             .putString(KEY_CHAT_MODE, next.chatMode.name)
             .putString(KEY_ENGLISH_LEVEL, next.englishLevel.name)
+            .putString(KEY_VI_TTS_ENGINE, next.viTtsEngine.name)
+            .putString(KEY_VI_VOICE_STYLE, next.viVoiceStyle.name)
+            .putString(KEY_ACTIVE_VI_VOICE_ID, next.activeViVoiceId)
+            .putString(KEY_ACTIVE_VI_VOICE_NAME, next.activeViVoiceName)
             .apply()
         _state.value = next
         return next
@@ -161,6 +185,8 @@ object OfflineAiPrefs {
         val langName = prefs.getString(KEY_LANGUAGE, ResponseLanguage.AUTO.name)
         val modeName = prefs.getString(KEY_CHAT_MODE, ChatMode.NORMAL.name)
         val levelName = prefs.getString(KEY_ENGLISH_LEVEL, EnglishLevel.AUTO.name)
+        val viEngineName = prefs.getString(KEY_VI_TTS_ENGINE, VietnameseTtsEngine.AUTO.name)
+        val viStyleName = prefs.getString(KEY_VI_VOICE_STYLE, VietnameseVoiceStyle.CUTE_ROBOT.name)
         return OfflineAiSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             activeModelPath = prefs.getString(KEY_MODEL_PATH, null)?.takeIf { it.isNotBlank() },
@@ -169,6 +195,10 @@ object OfflineAiPrefs {
             language = ResponseLanguage.entries.firstOrNull { it.name == langName } ?: ResponseLanguage.AUTO,
             chatMode = ChatMode.entries.firstOrNull { it.name == modeName } ?: ChatMode.NORMAL,
             englishLevel = EnglishLevel.entries.firstOrNull { it.name == levelName } ?: EnglishLevel.AUTO,
+            viTtsEngine = VietnameseTtsEngine.entries.firstOrNull { it.name == viEngineName } ?: VietnameseTtsEngine.AUTO,
+            viVoiceStyle = VietnameseVoiceStyle.entries.firstOrNull { it.name == viStyleName } ?: VietnameseVoiceStyle.CUTE_ROBOT,
+            activeViVoiceId = prefs.getString(KEY_ACTIVE_VI_VOICE_ID, null)?.takeIf { it.isNotBlank() },
+            activeViVoiceName = prefs.getString(KEY_ACTIVE_VI_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
         )
     }
 }
