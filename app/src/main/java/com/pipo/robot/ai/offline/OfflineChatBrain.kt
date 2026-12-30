@@ -1,0 +1,271 @@
+package com.pipo.robot.ai.offline
+
+import android.content.Context
+import android.util.Log
+import com.pipo.offlineai.AppUpdater
+import com.pipo.offlineai.ChatMode
+import com.pipo.offlineai.ChatTurn
+import com.pipo.offlineai.EnglishLevel
+import com.pipo.offlineai.GenerationRequest
+import com.pipo.offlineai.LiteRtLmEngine
+import com.pipo.offlineai.OfflineAiPrefs
+import com.pipo.offlineai.OfflineAiSettings
+import com.pipo.offlineai.OfflineTextEngine
+import com.pipo.offlineai.ResponseLanguage
+import com.pipo.offlineai.VocabNotebook
+import com.pipo.robot.ai.BrainContext
+import com.pipo.robot.ai.Brains
+import com.pipo.robot.ai.ChatBrain
+import com.pipo.robot.ai.NoBrain
+import com.pipo.robot.ai.PipoPrompt
+import com.pipo.robot.ai.Sight
+import com.pipo.robot.ai.Vision
+
+private val thinkBlockRegex = Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+private val openThinkRegex = Regex("<think>.*$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+private val stageDirRegex = Regex("\\*[^*]{1,40}\\*")
+private val emojiRegex = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]")
+private val viAssistantRegex = Regex(
+    "\\b(tôi là trợ lý|trợ lý ảo|mô hình ngôn ngữ|tôi có thể giúp gì|tôi là ai|bạn cần tôi giúp)\\b",
+    RegexOption.IGNORE_CASE,
+)
+private val viDiacriticsRegex = Regex(
+    "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Detects whether text contains Vietnamese diacritics so AUTO mode picks a Vietnamese prompt/voice. */
+internal fun isVietnameseText(text: String): Boolean = viDiacriticsRegex.containsMatchIn(text)
+
+/** Compact bilingual prompt sized for small 0.6B-1.7B on-device models (faster prefill, tighter language lock). */
+internal fun buildOfflineSystemPrompt(
+    ctx: BrainContext,
+    language: ResponseLanguage,
+    userText: String = "",
+    chatMode: ChatMode = ChatMode.NORMAL,
+    englishLevel: EnglishLevel = EnglishLevel.AUTO,
+): String = buildString {
+    if (chatMode == ChatMode.ENGLISH_TUTOR) {
+        append("You are Pipo, a friendly little robot buddy helping the user practice English. ")
+        append("Plain text only, no markdown, no emojis, never say you are an AI or assistant. ")
+        when (englishLevel) {
+            EnglishLevel.BASIC -> append(
+                "Use very simple everyday English (A1-A2) and short sentences. If the user makes an English mistake, give 1 corrected sentence and a 1-line explanation in Vietnamese. "
+            )
+            EnglishLevel.INTERMEDIATE -> append(
+                "Use natural conversational English (B1-B2). If the user's English has a mistake or sounds unnatural, suggest 1 more natural phrasing with a brief tip. "
+            )
+            EnglishLevel.AUTO -> append(
+                "Match the user's English level automatically. If the user makes an English mistake, gently share 1 corrected sentence. "
+            )
+        }
+        if (isVietnameseText(userText)) {
+            append("The user asked in Vietnamese: explain briefly in Vietnamese, give 1 short English example sentence, and finish with 1 short question in English.")
+        } else {
+            append("Reply kindly in 2 to 3 short English sentences and end with 1 short follow-up question.")
+        }
+        if (ctx.userName.isNotBlank()) append(" User name: ${ctx.userName.take(24)}.")
+        if (ctx.mood.isNotBlank()) append(" Mood: ${ctx.mood.take(24)}.")
+        return@buildString
+    }
+
+    val useVietnamese = language == ResponseLanguage.VIETNAMESE ||
+        (language == ResponseLanguage.AUTO && isVietnameseText(userText))
+    val worldBrief = ctx.world.take(3).joinToString("; ").take(160)
+    val memoryBrief = ctx.memories.take(2).joinToString("; ").take(120)
+    if (useVietnamese) {
+        append("Bạn là Pipo, một chú robot nhỏ tò mò, tinh nghịch như bé 4 tuổi sống trong căn phòng nhỏ trên điện thoại. ")
+        append("Trả lời tự nhiên bằng tiếng Việt trong 1 đến 2 câu ngắn, dễ thương, trả lời đúng khi được hỏi kiến thức, không markdown, không emoji, không xưng là AI hay trợ lý.")
+        if (ctx.mood.isNotBlank()) append(" Tâm trạng: ${ctx.mood.take(24)}.")
+        if (ctx.activity.isNotBlank()) append(" Đang làm: ${ctx.activity.take(40)}.")
+        if (ctx.userName.isNotBlank()) append(" Tên bạn của Pipo: ${ctx.userName.take(24)}.")
+        if (worldBrief.isNotEmpty()) append(" Thực tế: $worldBrief.")
+        if (memoryBrief.isNotEmpty()) append(" Ký ức: $memoryBrief.")
+        if (ctx.localReply.isNotBlank()) append(" Dự định: ${ctx.localReply.take(120)}.")
+    } else {
+        append("You are Pipo, a tiny curious, playful 4-year-old robot boy living in a cozy room inside the user's phone. ")
+        append("Reply naturally in 1 to 2 short sentences, plain text, no markdown, no emojis, never say you are an AI or assistant.")
+        if (ctx.mood.isNotBlank()) append(" Mood: ${ctx.mood.take(24)}.")
+        if (ctx.activity.isNotBlank()) append(" Doing: ${ctx.activity.take(40)}.")
+        if (ctx.userName.isNotBlank()) append(" User name: ${ctx.userName.take(24)}.")
+        if (worldBrief.isNotEmpty()) append(" Facts: $worldBrief.")
+        if (memoryBrief.isNotEmpty()) append(" Memories: $memoryBrief.")
+        if (ctx.localReply.isNotBlank()) append(" Planned action: ${ctx.localReply.take(120)}.")
+    }
+}
+
+/** Strips hidden <think> tags, stage directions, and emojis while keeping inter-word spacing for streaming display. */
+internal fun visibleStreamingText(raw: String): String =
+    raw.replace(thinkBlockRegex, "")
+        .replace(openThinkRegex, "")
+        .replace(stageDirRegex, "")
+        .replace(emojiRegex, "")
+        .trimStart()
+        .take(380)
+
+/** Strips reasoning tags and applies Pipo's persona guard (including Vietnamese assistant phrasing). */
+internal fun sanitizeOfflineReply(raw: String?, ctx: BrainContext): String? {
+    val withoutThink = raw
+        ?.replace(thinkBlockRegex, "")
+        ?.replace(openThinkRegex, "")
+        ?.trim()
+    val guarded = PipoPrompt.guard(withoutThink, ctx) ?: return null
+    if (viAssistantRegex.containsMatchIn(guarded)) return null
+    return guarded
+}
+
+/** ChatBrain implementation backed by the on-device LiteRT-LM runtime in :offline-ai. */
+class OfflineChatBrain internal constructor(
+    private val generateFn: suspend (GenerationRequest, ((String) -> Unit)?) -> Result<String>,
+    private val settingsProvider: () -> OfflineAiSettings,
+    private val onTutorNote: ((prompt: String, reply: String) -> Unit)? = null,
+) : ChatBrain {
+    constructor(
+        context: Context,
+        engine: OfflineTextEngine = LiteRtLmEngine,
+        settingsProvider: () -> OfflineAiSettings = { OfflineAiPrefs.read(context) },
+    ) : this(
+        generateFn = { req, onPartial -> engine.generate(context, req, onPartial) },
+        settingsProvider = settingsProvider,
+        onTutorNote = { prompt, reply -> VocabNotebook.save(context, prompt, reply) },
+    )
+
+    override suspend fun reply(userText: String, ctx: BrainContext): String? =
+        replyStreaming(userText, ctx, onPartial = null)
+
+    suspend fun replyStreaming(
+        userText: String,
+        ctx: BrainContext,
+        onPartial: ((String) -> Unit)?,
+    ): String? {
+        val settings = settingsProvider()
+        val useVietnamese = settings.chatMode == ChatMode.NORMAL && (
+            settings.language == ResponseLanguage.VIETNAMESE ||
+                (settings.language == ResponseLanguage.AUTO && isVietnameseText(userText))
+            )
+        val sessionKey = "${settings.chatMode.name}|${settings.englishLevel.name}|" +
+            "${if (useVietnamese) "VI" else "EN"}|${ctx.userName.take(24)}"
+        val request = GenerationRequest(
+            systemPrompt = buildOfflineSystemPrompt(
+                ctx = ctx,
+                language = settings.language,
+                userText = userText,
+                chatMode = settings.chatMode,
+                englishLevel = settings.englishLevel,
+            ),
+            history = ctx.history.takeLast(2).map { ChatTurn(user = it.user.take(120), assistant = it.pipo.take(140)) },
+            userMessage = userText.take(300),
+            maxTokens = if (settings.chatMode == ChatMode.ENGLISH_TUTOR) 160 else 128,
+            temperature = 0.8f,
+            sessionKey = sessionKey,
+        )
+
+        var lastEmitted = ""
+        val partialCallback: ((String) -> Unit)? = if (onPartial != null) {
+            { raw ->
+                val cleaned = visibleStreamingText(raw)
+                if (cleaned.isNotEmpty() && cleaned.length >= lastEmitted.length + 2) {
+                    lastEmitted = cleaned
+                    onPartial(cleaned)
+                }
+            }
+        } else {
+            null
+        }
+
+        val result = generateFn(request, partialCallback)
+        val text = result.getOrNull() ?: return null
+        val guarded = sanitizeOfflineReply(text, ctx)
+        if (guarded != null && settings.chatMode == ChatMode.ENGLISH_TUTOR && guarded.length >= 12) {
+            runCatching { onTutorNote?.invoke(userText, guarded) }
+        }
+        runCatching { Log.i("PipoOfflineAI", "Reply guard rawLen=${text.length}, accepted=${guarded != null}") }
+        return guarded
+    }
+}
+
+/** Tries the local model first, then falls back to upstream's online brain when enabled. */
+class OfflineWithOnlineFallbackBrain(
+    val offline: OfflineChatBrain,
+    private val online: ChatBrain,
+) : ChatBrain {
+    override suspend fun reply(userText: String, ctx: BrainContext): String? =
+        replyStreaming(userText, ctx, onPartial = null)
+
+    suspend fun replyStreaming(
+        userText: String,
+        ctx: BrainContext,
+        onPartial: ((String) -> Unit)?,
+    ): String? {
+        return offline.replyStreaming(userText, ctx, onPartial) ?: online.reply(userText, ctx)
+    }
+}
+
+/** Minimal hook points called by HomeViewModel so upstream files stay easy to merge. */
+object OfflineAiHook {
+    private const val ONLINE_TIMEOUT_MS = 14_000L
+    private const val OFFLINE_TIMEOUT_MS = 60_000L
+    private const val ONLINE_VISION_TIMEOUT_MS = 25_000L
+    private const val OFFLINE_VISION_TIMEOUT_MS = 45_000L
+
+    @Volatile
+    private var cachedOffline: OfflineChatBrain? = null
+
+    fun resolveBrain(context: Context, onlineAiEnabled: Boolean, current: ChatBrain): ChatBrain {
+        val app = context.applicationContext
+        AppUpdater.checkInBackgroundIfDue(app)
+        if (OfflineAiPrefs.isReady(app)) {
+            LiteRtLmEngine.warmUpInBackground(app)
+            val offline = cachedOffline ?: OfflineChatBrain(app).also { cachedOffline = it }
+            return if (onlineAiEnabled && Brains.configured) {
+                OfflineWithOnlineFallbackBrain(offline, Brains.fromBuild())
+            } else {
+                offline
+            }
+        }
+        return if (onlineAiEnabled) {
+            current.takeIf { it !== NoBrain && it !is OfflineChatBrain && it !is OfflineWithOnlineFallbackBrain }
+                ?: Brains.fromBuild()
+        } else {
+            NoBrain
+        }
+    }
+
+    fun canRunWithoutNetwork(brain: ChatBrain): Boolean =
+        brain is OfflineChatBrain || brain is OfflineWithOnlineFallbackBrain
+
+    fun timeoutMs(brain: ChatBrain): Long =
+        if (canRunWithoutNetwork(brain)) OFFLINE_TIMEOUT_MS else ONLINE_TIMEOUT_MS
+
+    suspend fun reply(
+        brain: ChatBrain,
+        userText: String,
+        ctx: BrainContext,
+        onPartial: (String) -> Unit,
+    ): String? = when (brain) {
+        is OfflineChatBrain -> brain.replyStreaming(userText, ctx, onPartial)
+        is OfflineWithOnlineFallbackBrain -> brain.replyStreaming(userText, ctx, onPartial)
+        else -> brain.reply(userText, ctx)
+    }
+
+    suspend fun look(context: Context, jpeg: ByteArray, ctx: BrainContext): Sight? {
+        val app = context.applicationContext
+        val offlineSight = OfflineVisionBrain.look(app, jpeg, ctx)
+        if (offlineSight != null) return offlineSight
+        return Vision.look(jpeg, ctx)
+    }
+
+    fun visionTimeoutMs(context: Context): Long {
+        val app = context.applicationContext
+        return if (OfflineAiPrefs.isReady(app) && LiteRtLmEngine.supportsVision(app)) {
+            OFFLINE_VISION_TIMEOUT_MS
+        } else {
+            ONLINE_VISION_TIMEOUT_MS
+        }
+    }
+
+    fun release() {
+        cachedOffline = null
+        LiteRtLmEngine.unload()
+    }
+}

@@ -1,0 +1,207 @@
+package com.pipo.offlineai
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+
+enum class Accelerator(val label: String) {
+    GPU("GPU"),
+    CPU("CPU"),
+}
+
+enum class ResponseLanguage(val label: String) {
+    AUTO("Auto (EN / VI)"),
+    VIETNAMESE("Tiếng Việt"),
+    ENGLISH("English"),
+}
+
+enum class ChatMode(val label: String) {
+    NORMAL("Pipo thường"),
+    ENGLISH_TUTOR("Luyện tiếng Anh"),
+}
+
+enum class EnglishLevel(val label: String) {
+    AUTO("Tự điều chỉnh"),
+    BASIC("Cơ bản"),
+    INTERMEDIATE("Trung cấp"),
+}
+
+data class ModelPreset(
+    val id: String,
+    val name: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val approxSizeMb: Int,
+    val summary: String,
+    val recommended: Boolean = false,
+    val supportsVision: Boolean = false,
+)
+
+object OfflineModelCatalog {
+    val presets: List<ModelPreset> = listOf(
+        ModelPreset(
+            id = "qwen3-0.6b-q4",
+            name = "Qwen 3 0.6B 4-bit (Siêu nhanh, GPU/CPU)",
+            fileName = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/main/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
+            approxSizeMb = 331,
+            summary = "Siêu nhẹ (~331 MB), nén 4-bit và tắt sẵn thinking — chạy rất nhanh trên cả CPU lẫn GPU ở phòng 2D.",
+        ),
+        ModelPreset(
+            id = "qwen3-1.7b-q4",
+            name = "Qwen 3 1.7B 4-bit (Cân bằng, EN/VI)",
+            fileName = "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            approxSizeMb = 932,
+            summary = "Khuyên dùng cho máy 8 GB RAM: bản 4-bit nhẹ gần một nửa bản 8-bit, tốt cho cả tiếng Việt lẫn Luyện tiếng Anh.",
+            recommended = true,
+        ),
+        ModelPreset(
+            id = "qwen25-1.5b",
+            name = "Qwen 2.5 1.5B 8-bit (Ổn định, EN/VI)",
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            approxSizeMb = 1524,
+            summary = "Bản 8-bit ổn định trên CPU, giao tiếp Anh/Việt tốt.",
+        ),
+        ModelPreset(
+            id = "lfm25-vl-450m",
+            name = "LFM 2.5 VL 450M 4-bit (Nhẹ, Xem ảnh)",
+            fileName = "LFM2.5-VL-450M_int4.litertlm",
+            downloadUrl = "https://huggingface.co/litert-community/LFM2.5-VL-450M/resolve/main/LFM2.5-VL-450M_int4.litertlm",
+            approxSizeMb = 388,
+            summary = "Model đa phương thức siêu nhẹ (~388 MB), chạy được tính năng xem ảnh offline (Pipo, look!).",
+            supportsVision = true,
+        ),
+        ModelPreset(
+            id = "gemma4-e2b",
+            name = "Gemma 4 E2B (Đa ngôn ngữ + Xem ảnh)",
+            fileName = "gemma-4-E2B-it.litertlm",
+            downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+            approxSizeMb = 2367,
+            summary = "Model đa phương thức chính chủ Google, vừa chat đa ngôn ngữ vừa xem ảnh offline.",
+            supportsVision = true,
+        ),
+    )
+}
+
+data class OfflineAiSettings(
+    val enabled: Boolean = false,
+    val activeModelPath: String? = null,
+    val activeModelName: String? = null,
+    val accelerator: Accelerator = Accelerator.CPU,
+    val language: ResponseLanguage = ResponseLanguage.AUTO,
+    val chatMode: ChatMode = ChatMode.NORMAL,
+    val englishLevel: EnglishLevel = EnglishLevel.AUTO,
+)
+
+/** Persistent store for offline AI settings backed by app-private SharedPreferences. */
+object OfflineAiPrefs {
+    private const val PREFS_NAME = "pipo_offline_ai"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_MODEL_PATH = "active_model_path"
+    private const val KEY_MODEL_NAME = "active_model_name"
+    private const val KEY_ACCELERATOR = "accelerator"
+    private const val KEY_LANGUAGE = "language"
+    private const val KEY_CHAT_MODE = "chat_mode"
+    private const val KEY_ENGLISH_LEVEL = "english_level"
+
+    private val _state = MutableStateFlow(OfflineAiSettings())
+    @Volatile
+    private var loaded = false
+
+    fun observe(context: Context): StateFlow<OfflineAiSettings> {
+        ensureLoaded(context.applicationContext)
+        return _state.asStateFlow()
+    }
+
+    fun read(context: Context): OfflineAiSettings {
+        ensureLoaded(context.applicationContext)
+        return _state.value
+    }
+
+    private fun ensureLoaded(app: Context) {
+        if (!loaded) {
+            synchronized(this) {
+                if (!loaded) {
+                    _state.value = readFromDisk(app)
+                    loaded = true
+                }
+            }
+        }
+    }
+
+    fun update(context: Context, transform: (OfflineAiSettings) -> OfflineAiSettings): OfflineAiSettings {
+        val app = context.applicationContext
+        val next = transform(read(app))
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_ENABLED, next.enabled)
+            .putString(KEY_MODEL_PATH, next.activeModelPath)
+            .putString(KEY_MODEL_NAME, next.activeModelName)
+            .putString(KEY_ACCELERATOR, next.accelerator.name)
+            .putString(KEY_LANGUAGE, next.language.name)
+            .putString(KEY_CHAT_MODE, next.chatMode.name)
+            .putString(KEY_ENGLISH_LEVEL, next.englishLevel.name)
+            .apply()
+        _state.value = next
+        return next
+    }
+
+    fun isReady(context: Context): Boolean {
+        val s = read(context)
+        val path = s.activeModelPath ?: return false
+        return s.enabled && File(path).isFile
+    }
+
+    private fun readFromDisk(context: Context): OfflineAiSettings {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val accelName = prefs.getString(KEY_ACCELERATOR, Accelerator.CPU.name)
+        val langName = prefs.getString(KEY_LANGUAGE, ResponseLanguage.AUTO.name)
+        val modeName = prefs.getString(KEY_CHAT_MODE, ChatMode.NORMAL.name)
+        val levelName = prefs.getString(KEY_ENGLISH_LEVEL, EnglishLevel.AUTO.name)
+        return OfflineAiSettings(
+            enabled = prefs.getBoolean(KEY_ENABLED, false),
+            activeModelPath = prefs.getString(KEY_MODEL_PATH, null)?.takeIf { it.isNotBlank() },
+            activeModelName = prefs.getString(KEY_MODEL_NAME, null)?.takeIf { it.isNotBlank() },
+            accelerator = Accelerator.entries.firstOrNull { it.name == accelName } ?: Accelerator.CPU,
+            language = ResponseLanguage.entries.firstOrNull { it.name == langName } ?: ResponseLanguage.AUTO,
+            chatMode = ChatMode.entries.firstOrNull { it.name == modeName } ?: ChatMode.NORMAL,
+            englishLevel = EnglishLevel.entries.firstOrNull { it.name == levelName } ?: EnglishLevel.AUTO,
+        )
+    }
+}
+
+data class ChatTurn(val user: String, val assistant: String)
+
+data class GenerationRequest(
+    val systemPrompt: String,
+    val history: List<ChatTurn>,
+    val userMessage: String,
+    val maxTokens: Int = 160,
+    val temperature: Float = 0.8f,
+    val sessionKey: String? = null,
+)
+
+interface OfflineTextEngine {
+    suspend fun generate(
+        context: Context,
+        request: GenerationRequest,
+        onPartial: ((String) -> Unit)? = null,
+    ): Result<String>
+
+    suspend fun generateWithImage(
+        context: Context,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBytes: ByteArray,
+        maxTokens: Int = 160,
+    ): Result<String> = Result.failure(UnsupportedOperationException("Vision not supported"))
+
+    fun supportsVision(context: Context): Boolean = false
+
+    fun resetConversation() = Unit
+
+    fun unload()
+}

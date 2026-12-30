@@ -432,7 +432,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         voice.synth.enabled = settings.sounds
         sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(shakeListener, it, SensorManager.SENSOR_DELAY_UI) }
         // the online AI only if you've left it on (Settings → Privacy)
-        brain = if (settings.onlineAi) (brain.takeIf { it !== NoBrain } ?: Brains.fromBuild()) else NoBrain
+        brain = com.pipo.robot.ai.offline.OfflineAiHook.resolveBrain(getApplication(), settings.onlineAi, brain) // my-Pipo:
         world3d = settings.world3d
         unityWorld = settings.unityWorld
 
@@ -562,6 +562,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrDefault(false)
 
     override fun onCleared() {
+        com.pipo.robot.ai.offline.OfflineAiHook.release() // my-Pipo:
         voice.synth.shutdown()
         voice.shutdown()
         speech.stop()
@@ -3343,7 +3344,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val wasAsleep = inBed || firstWakePending
         firstWakePending = false
         if (hideSpot != null && activity == ActivityType.HIDE) { found(); return } // you called out; he gives himself away
-        val res = repo.mutate { s -> LocalBrain.respond(s, t, now, rng, awaitingName) }
+        val res = repo.mutate { s -> LocalBrain.respond(s, com.pipo.robot.ai.offline.VietnameseActionBridge.normalizeForLocalBrain(t), now, rng, awaitingName) } // my-Pipo:
         awaitingName = false
         refreshMood()
         interrupt()
@@ -3355,13 +3356,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val phone = res.phone
         if (res.action == ChatAction.PHONE && phone != null) { handlePhone(phone); return }
         val b = brain
-        if (b !== NoBrain && !res.locked && phoneState.online) {
+        if (b !== NoBrain && !res.locked && (phoneState.online || com.pipo.robot.ai.offline.OfflineAiHook.canRunWithoutNetwork(b))) { // my-Pipo:
             aiThinking = true
             rig.showEmote(EmoteKind.DOTS)
             viewModelScope.launch {
                 val ctx = brainContext(if (res.unmatched) "" else res.text, t)
-                val ai = withTimeoutOrNull(14_000) { b.reply(t, ctx) }
+                val previewId = ++bubbleSeq // my-Pipo: stream offline tokens into the speech bubble
+                val ai = withTimeoutOrNull(com.pipo.robot.ai.offline.OfflineAiHook.timeoutMs(b)) { // my-Pipo:
+                    com.pipo.robot.ai.offline.OfflineAiHook.reply(b, t, ctx) { partial ->
+                        viewModelScope.launch(Dispatchers.Main.immediate) {
+                            if (aiThinking) {
+                                bubble = Bubble(previewId, "$partial…", emptyList())
+                                bubbleHideAt = -1f
+                            }
+                        }
+                    }
+                }
                 aiThinking = false
+                if (bubble?.id == previewId) bubble = null // my-Pipo: clear preview before final Beat.Say
                 val line = ai ?: when {
                     // a real question he can't answer offline: say why, instead of "I understood none of that"
                     res.unmatched && LocalBrain.isQuestion(t) -> Dialogue.pick(Dialogue.brainUnreachable, rng)
@@ -3388,7 +3400,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * where), and "come home" really brings him home sooner.
      */
     private fun textPipo(t: String, now: Long) {
-        val res = repo.mutate { s -> LocalBrain.respond(s, t, now, rng, false).also { Rituals.shared(s, "texts", now) } }
+        val res = repo.mutate { s -> LocalBrain.respond(s, com.pipo.robot.ai.offline.VietnameseActionBridge.normalizeForLocalBrain(t), now, rng, false).also { Rituals.shared(s, "texts", now) } } // my-Pipo:
         val phone = res.phone
         if (res.action == ChatAction.PHONE && phone != null) { handlePhone(phone); return }
         if (res.action == ChatAction.COME_HOME) {
@@ -3396,10 +3408,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             activityEnd = minOf(activityEnd, clock + 4f)
         }
         val b = brain
-        if (b !== NoBrain && !res.locked && phoneState.online) {
+        if (b !== NoBrain && !res.locked && (phoneState.online || com.pipo.robot.ai.offline.OfflineAiHook.canRunWithoutNetwork(b))) { // my-Pipo:
             aiThinking = true
             viewModelScope.launch {
-                val ai = withTimeoutOrNull(12_000) { b.reply(t, brainContext(if (res.unmatched) "" else res.text, t)) }
+                val ai = withTimeoutOrNull(com.pipo.robot.ai.offline.OfflineAiHook.timeoutMs(b)) { b.reply(t, brainContext(if (res.unmatched) "" else res.text, t)) } // my-Pipo:
                 aiThinking = false
                 val line = ai ?: res.text
                 remember(t, line)
@@ -3686,7 +3698,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         interrupt(); leaveBed(); activity = null
         aiThinking = true; rig.showEmote(EmoteKind.DOTS)
         val jpeg = withContext(Dispatchers.IO) { java.io.ByteArrayOutputStream().also { o -> scaleForVision(bmp).compress(Bitmap.CompressFormat.JPEG, 80, o) }.toByteArray() }
-        val sight = withTimeoutOrNull(25_000) { com.pipo.robot.ai.Vision.look(jpeg, brainContext("Wow, let me see!", "look")) }
+        val sight = withTimeoutOrNull(com.pipo.robot.ai.offline.OfflineAiHook.visionTimeoutMs(getApplication())) { // my-Pipo:
+            com.pipo.robot.ai.offline.OfflineAiHook.look(getApplication(), jpeg, brainContext("Wow, let me see!", "look")) // my-Pipo:
+        }
         aiThinking = false
         val said = sight?.line ?: Dialogue.pick(describe(bmp), rng)
         enqueue(Beat.Emote(EmoteKind.EXCLAIM), Beat.Act(AnimState.SURPRISED, 0.5f, Expr.SURPRISED), Beat.Act(AnimState.CURIOUS, 0.9f, Expr.CURIOUS),

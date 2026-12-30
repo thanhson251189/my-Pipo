@@ -78,9 +78,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -111,6 +108,12 @@ android {
     }
 }
 
+kotlin { // my-Pipo: Kotlin 2.4 requires compilerOptions DSL.
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
@@ -127,6 +130,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation(project(":offline-ai")) // my-Pipo:
     // "Pipo" wake word: offline speech recognition on the phone (Apache 2.0). The model itself is
     // downloaded once, checksum-pinned, when you switch Pipo Voice on (voice/WakeModel.kt).
     implementation("com.alphacephei:vosk-android:0.3.75")

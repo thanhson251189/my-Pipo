@@ -655,6 +655,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     color = PipoPalette.muted, style = MaterialTheme.typography.bodyMedium)
             }
         }
+        item { com.pipo.offlineai.OfflineAiSettingsSection() } // my-Pipo:
         item {
             Section("Privacy") {
                 ToggleRow("Online AI (chat, \"look\", \"find out\")", st.onlineAi) { on -> edit { it.onlineAi = on } }

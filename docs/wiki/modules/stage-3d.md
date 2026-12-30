@@ -22,7 +22,7 @@ Cùng một căn phòng có **ba cách dựng**: `DrawScope` 2D/2.5D gốc (mặ
 
 ## Đường Unity: phản chiếu, không link trực tiếp
 
-`unity/` không import lớp Unity nào — `UnityHost.frame()` lấy `FrameLayout` bằng reflection và `call()` gọi method theo tên ([UnityStage.kt:28-46](../../../app/src/main/java/com/pipo/robot/unity/UnityStage.kt#L28-L46)). Nhờ vậy app biên dịch được khi chưa export AAR: [settings.gradle.kts:21-23](../../../settings.gradle.kts#L21-L23) chỉ `include(":unityLibrary")` nếu thư mục `unity/export/android/unityLibrary` tồn tại, và dependency cũng điều kiện hoá ở [app/build.gradle.kts:136](../../../app/build.gradle.kts#L136).
+`unity/` không import lớp Unity nào — `UnityHost.frame()` lấy `FrameLayout` bằng reflection và `call()` gọi method theo tên ([UnityStage.kt:28-46](../../../app/src/main/java/com/pipo/robot/unity/UnityStage.kt#L28-L46)). Nhờ vậy app biên dịch được khi chưa export AAR: [settings.gradle.kts:22-24](../../../settings.gradle.kts#L22-L24) chỉ `include(":unityLibrary")` nếu thư mục `unity/export/android/unityLibrary` tồn tại, và dependency cũng điều kiện hoá ở [app/build.gradle.kts:140](../../../app/build.gradle.kts#L140).
 
 ## Lệnh đặc thù
 

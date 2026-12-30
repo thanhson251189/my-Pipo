@@ -16,6 +16,7 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Pipo"
 include(":app")
+include(":offline-ai") // my-Pipo:
 // Pipo's Unity world (Unity as a Library). Optional: exported by unity/PipoWorld (Pipo > Export Android
 // Library). Without it the app builds exactly as before and uses its own 3D/2.5D room.
 if (file("unity/export/android/unityLibrary").exists()) {

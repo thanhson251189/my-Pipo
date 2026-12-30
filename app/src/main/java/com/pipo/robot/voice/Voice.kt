@@ -96,6 +96,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     private val appCtx = ctx.applicationContext
     private val cacheDir = appCtx.cacheDir
     private var tts: TextToSpeech? = connect()
+    private var defaultEnglishVoice: android.speech.tts.Voice? = null // my-Pipo:
     /** Last time we had to reconnect to the engine (elapsed ms), so a broken engine can't make us spin. */
     private var lastReconnectAt = 0L
     @Volatile override var available = false
@@ -163,7 +164,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
             val voices = runCatching { t.voices?.toList() }.getOrNull().orEmpty()
             if (BuildConfig.DEBUG) Log.d("PipoVoice", "engine=${t.defaultEngine} voices=" +
                 voices.filter { it.locale.language == "en" }.joinToString { "${it.name}${if (it.isNetworkConnectionRequired) "(net)" else ""}" })
-            pickBoyVoice(voices)?.let { v -> t.voice = v; if (BuildConfig.DEBUG) Log.d("PipoVoice", "using ${v.name}") }
+            pickBoyVoice(voices)?.let { v -> defaultEnglishVoice = v; t.voice = v; if (BuildConfig.DEBUG) Log.d("PipoVoice", "using ${v.name}") } // my-Pipo:
         }
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
@@ -244,6 +245,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         val file = File(cacheDir, "pipo_say_$id.wav")
         rendered[id] = file to d.volume
         renderStart[id] = System.currentTimeMillis()
+        com.pipo.robot.ai.offline.OfflineVoiceHook.prepareVoiceFor(t, spoken, defaultEnglishVoice) // my-Pipo:
         if (t.synthesizeToFile(spoken, Bundle(), file, id) == TextToSpeech.SUCCESS) return
         // couldn't render: say it straight (no shift → plain pitch/rate)
         rendered.remove(id)
@@ -460,6 +462,7 @@ class SpeechInput(private val ctx: Context) {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
         }
+        com.pipo.robot.ai.offline.OfflineVoiceHook.configureRecognizerIntent(ctx, intent) // my-Pipo:
         runCatching { r.startListening(intent) }.onFailure { Log.w(TAG, "startListening failed: ${it.javaClass.simpleName}"); deliver(null) }
     }
 

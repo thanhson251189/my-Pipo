@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application>
+        <!-- Required on Android 12+ for LiteRT-LM GPU acceleration via OpenCL without blocking devices that lack it. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
+
+        <provider
+            android:name="com.pipo.offlineai.UpdateFileProvider"
+            android:authorities="${applicationId}.offlineai.updater"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/offline_ai_update_paths" />
+        </provider>
+    </application>
+</manifest>

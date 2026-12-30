@@ -24,13 +24,25 @@
     {
       "slug": "ai",
       "title": "Tầng AI (seam ChatBrain)",
-      "summary": "Interface ChatBrain, prompt + guard, não Gemini/Groq và Vision, proxy giữ API key ngoài APK.",
+      "summary": "Interface ChatBrain, prompt + guard, adapter offline (OfflineChatBrain, OfflineVisionBrain, OfflineVoiceHook, VietnameseActionBridge), não Gemini/Groq và Vision.",
       "sources": [
-        "app/src/main/java/com/pipo/robot/ai/"
+        "app/src/main/java/com/pipo/robot/ai/",
+        "app/src/test/java/com/pipo/robot/ai/offline/"
       ],
       "depends_on": [
-        "app-entry"
+        "app-entry",
+        "offline-ai"
       ],
+      "status": "done"
+    },
+    {
+      "slug": "offline-ai",
+      "title": "Offline AI (:offline-ai) và tự cập nhật",
+      "summary": "Runtime Google LiteRT-LM chạy model .litertlm trên máy (chat, Vision, Luyện tiếng Anh), lưu trữ model, sổ từ vựng và tự cập nhật qua GitHub Releases.",
+      "sources": [
+        "offline-ai/"
+      ],
+      "depends_on": [],
       "status": "done"
     },
     {
@@ -162,6 +174,7 @@
       ],
       "depends_on": [
         "ai",
+        "offline-ai",
         "engine-core",
         "engine-conversation",
         "engine-life",
@@ -200,7 +213,8 @@
         "data",
         "engine-world",
         "ui-render",
-        "voice"
+        "voice",
+        "offline-ai"
       ],
       "status": "done"
     },

@@ -391,6 +391,8 @@ fun HomeScreen(vm: HomeViewModel, consumeLaunch: () -> LaunchInfo?, onNavigate: 
             ) { Text(it, color = Color(0xFF0F2A2A), fontSize = 14.sp) }
         }
 
+        if (!webHud) com.pipo.offlineai.OfflineAiStatusPill(Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) // my-Pipo:
+
         // ---------------- top-right menu (subtle)
         Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
             if (!webHud) RoundButton(Glyph.MENU, { menuOpen = true }, size = 48.dp, bg = PipoPalette.card.copy(alpha = 0.55f), description = "Menu")
