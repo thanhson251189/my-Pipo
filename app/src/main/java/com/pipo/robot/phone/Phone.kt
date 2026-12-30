@@ -276,6 +276,7 @@ class PhoneActions(private val ctx: Context) {
 
     /** "Song — Artist, on Spotify", or null if nothing is playing or he has no access. */
     fun nowPlaying(): String? {
+        if (!PipoNotificationListener.isDeclared(ctx)) return null // my-Pipo: no NotificationListener in manifest
         if (!PipoNotificationListener.hasAccess(ctx)) { needsAccess = "notification_access"; return null }
         val c = controllers().firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: return null
         val md = c.metadata ?: return null

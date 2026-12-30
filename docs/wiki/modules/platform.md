@@ -25,7 +25,7 @@ Nhấn "NOT NOW" → `NotificationActionReceiver` trừ sociability và ghi ký 
 
 ## Notification của app khác: chỉ lấy nhãn app
 
-`PipoNotificationListener` khai báo `BIND_NOTIFICATION_LISTENER_SERVICE` ([AndroidManifest.xml:96-104](../../../app/src/main/AndroidManifest.xml#L96-L104)). Nó đẩy lên bus **chỉ cặp `(app, kind)`** ([PipoNotificationListener.kt:42-44](../../../app/src/main/java/com/pipo/robot/notify/PipoNotificationListener.kt#L42-L44), [**:64**](../../../app/src/main/java/com/pipo/robot/notify/PipoNotificationListener.kt#L64)) rồi bỏ nội dung — engine phản ứng qua `PhoneNotifs` mà không đọc được tin nhắn của bạn.
+`PipoNotificationListener` từng khai báo `BIND_NOTIFICATION_LISTENER_SERVICE` ([AndroidManifest.xml:96-107](../../../app/src/main/AndroidManifest.xml#L96-L107)) nhưng đã được gỡ (comment bỏ) ở bản fork để APK sideload không bị Google Play Protect chặn cứng (Enhanced Fraud Protection). `isDeclared(ctx)` ([PipoNotificationListener.kt:67-70](../../../app/src/main/java/com/pipo/robot/notify/PipoNotificationListener.kt#L67-L70)) kiểm tra service trong manifest và `hasAccess(ctx)` ([**:72**](../../../app/src/main/java/com/pipo/robot/notify/PipoNotificationListener.kt#L72)) trả về `false` sớm khi đã gỡ; `PhoneActions.nowPlaying` cũng bỏ qua sớm để không mở trang cài đặt trống ([Phone.kt:279](../../../app/src/main/java/com/pipo/robot/phone/Phone.kt#L279)). Khi được bật lại, nó chỉ đẩy lên bus cặp `(app, kind)` ([PipoNotificationListener.kt:42-44](../../../app/src/main/java/com/pipo/robot/notify/PipoNotificationListener.kt#L42-L44), [**:64**](../../../app/src/main/java/com/pipo/robot/notify/PipoNotificationListener.kt#L64)) rồi bỏ nội dung.
 
 ## `Phone.kt` bọc API thật, không phải mô phỏng
 
@@ -35,7 +35,7 @@ Nhấn "NOT NOW" → `NotificationActionReceiver` trừ sociability và ghi ký 
 
 ## `PipoLock` — device admin
 
-`canLock` = `isAdminActive` ([PipoLock.kt:28-29](../../../app/src/main/java/com/pipo/robot/lock/PipoLock.kt#L28-L29)); enroll qua `ACTION_ADD_DEVICE_ADMIN` [**:36-38**](../../../app/src/main/java/com/pipo/robot/lock/PipoLock.kt#L36-L38); `lockNow` gọi `DevicePolicyManager.lockNow()` [**:46-52**](../../../app/src/main/java/com/pipo/robot/lock/PipoLock.kt#L46-L52). Receiver khai báo ở [AndroidManifest.xml:116-126](../../../app/src/main/AndroidManifest.xml#L116-L126). Caller: [voice/PipoVoiceService.kt:190](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceService.kt#L190), [HomeViewModel.kt:3451,3459](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt#L3451), [Screens.kt:563-584](../../../app/src/main/java/com/pipo/robot/ui/screens/Screens.kt#L563-L584).
+`canLock` = `isAdminActive` ([PipoLock.kt:28-29](../../../app/src/main/java/com/pipo/robot/lock/PipoLock.kt#L28-L29)); enroll qua `ACTION_ADD_DEVICE_ADMIN` [**:36-38**](../../../app/src/main/java/com/pipo/robot/lock/PipoLock.kt#L36-L38); `lockNow` gọi `DevicePolicyManager.lockNow()` [**:46-52**](../../../app/src/main/java/com/pipo/robot/lock/PipoLock.kt#L46-L52). Receiver khai báo ở [AndroidManifest.xml:119-129](../../../app/src/main/AndroidManifest.xml#L119-L129). Caller: [voice/PipoVoiceService.kt:190](../../../app/src/main/java/com/pipo/robot/voice/PipoVoiceService.kt#L190), [HomeViewModel.kt:3451,3459](../../../app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt#L3451), [Screens.kt:563-584](../../../app/src/main/java/com/pipo/robot/ui/screens/Screens.kt#L563-L584).
 
 ## Ranh giới (và hai vòng cần biết)
 

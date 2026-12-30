@@ -93,6 +93,8 @@
         <!-- Optional: Pipo notices chat/social notifications ("ooh, someone sent you a reel!").
              Does nothing unless you switch on Notification access for Pipo in Android settings.
              Only the app and a coarse kind are used; content and senders are never kept. -->
+        <!-- my-Pipo: Removed NotificationListenerService (BIND_NOTIFICATION_LISTENER_SERVICE) so sideloaded APKs are not blocked by Google Play Protect Enhanced Fraud Protection. -->
+        <!--
         <service
             android:name=".notify.PipoNotificationListener"
             android:exported="true"
@@ -102,6 +104,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        -->
 
         <!-- "Pipo Voice": the opt-in listener for "Pipo, ...". Microphone foreground service,
              notification always visible, off by default. -->

@@ -585,7 +585,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
-        item {
+        if (PipoNotificationListener.isDeclared(ctx)) item { // my-Pipo: hide when NotificationListenerService is removed from manifest
             Section("Pipo notices your notifications") {
                 // Re-checked whenever you come back from Android's settings page.
                 var access by remember { mutableStateOf(PipoNotificationListener.hasAccess(ctx)) }
@@ -621,11 +621,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text("Pipo only touches your phone when you ask him (“brighter”, “do not disturb”, “what's playing?”, “play lo-fi on Spotify”, “open Netflix”). " +
                     "Some of it needs your okay first. Tap one to open Android's page for it. He never calls, texts, buys or posts anything.",
                     color = PipoPalette.muted, style = MaterialTheme.typography.bodyMedium)
-                listOf(
-                    Triple("write_settings", "Brightness & auto-rotate", "Modify system settings"),
-                    Triple("dnd", "Do not disturb & silent mode", "Do Not Disturb access"),
-                    Triple("notification_access", "What's playing, and media controls", "Notification access"),
-                ).forEach { (key, what, page) ->
+                buildList { // my-Pipo: hide notification access row when NotificationListenerService is absent
+                    add(Triple("write_settings", "Brightness & auto-rotate", "Modify system settings"))
+                    add(Triple("dnd", "Do not disturb & silent mode", "Do Not Disturb access"))
+                    if (PipoNotificationListener.isDeclared(ctx)) {
+                        add(Triple("notification_access", "What's playing, and media controls", "Notification access"))
+                    }
+                }.forEach { (key, what, page) ->
                     ToggleRow("$what\n${if (status[key] == true) "Allowed" else "Tap to allow ($page)"}", status[key] == true) { _ -> actions.openAccessPage(key) }
                 }
             }

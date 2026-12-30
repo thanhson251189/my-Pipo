@@ -63,7 +63,13 @@ class PipoNotificationListener : NotificationListenerService() {
         /** (app, kind) only. Collected by Pipo while he's on screen. */
         val bus: SharedFlow<PhoneNotifs.Event> = events.asSharedFlow()
 
-        fun hasAccess(ctx: Context): Boolean = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx)
+        // my-Pipo: false when NotificationListenerService is omitted from the manifest (sideload builds).
+        fun isDeclared(ctx: Context): Boolean = runCatching {
+            ctx.packageManager.getServiceInfo(component(ctx), 0)
+            true
+        }.getOrDefault(false)
+
+        fun hasAccess(ctx: Context): Boolean = isDeclared(ctx) && ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx) // my-Pipo:
         fun component(ctx: Context) = ComponentName(ctx, PipoNotificationListener::class.java)
     }
 }
