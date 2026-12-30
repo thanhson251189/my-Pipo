@@ -13,8 +13,8 @@ import kotlin.math.roundToInt
 object PcmAudioPlayer {
     private const val CHUNK_SAMPLES = 4096
     private const val MIN_BUFFER_BYTES = 16_384
-    private const val SILENCE_FLUSH_MS = 180
-    private const val TAIL_SLEEP_MS = 120L
+    private const val SILENCE_FLUSH_MS = 240
+    private const val TAIL_SLEEP_MS = 160L
     private const val DRAIN_SLACK_MS = 2_500L
 
     fun playMonoPcm16(
@@ -66,8 +66,10 @@ object PcmAudioPlayer {
             }
         } finally {
             runCatching {
-                track.pause()
-                track.flush()
+                if (shouldStop()) {
+                    track.pause()
+                    track.flush()
+                }
                 track.stop()
             }
             onTrackReady(null)

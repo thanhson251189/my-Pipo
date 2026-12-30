@@ -40,6 +40,12 @@ enum class VietnameseVoiceStyle(val label: String) {
     NATURAL("Tự nhiên"),
 }
 
+enum class VietnameseSpeechPace(val label: String, val multiplier: Float) {
+    SLOW("Chậm rãi", 0.88f),
+    NORMAL("Vừa phải", 1.0f),
+    BRISK("Nhanh nhẹn", 1.12f),
+}
+
 data class ModelPreset(
     val id: String,
     val name: String,
@@ -112,6 +118,7 @@ data class OfflineAiSettings(
     val activeViVoiceId: String? = null,
     val activeViVoiceName: String? = null,
     val activeViSpeakerId: Int = 0,
+    val viSpeechPace: VietnameseSpeechPace = VietnameseSpeechPace.NORMAL,
 )
 
 /** Persistent store for offline AI settings backed by app-private SharedPreferences. */
@@ -129,6 +136,7 @@ object OfflineAiPrefs {
     private const val KEY_ACTIVE_VI_VOICE_ID = "active_vi_voice_id"
     private const val KEY_ACTIVE_VI_VOICE_NAME = "active_vi_voice_name"
     private const val KEY_ACTIVE_VI_SPEAKER_ID = "active_vi_speaker_id"
+    private const val KEY_VI_SPEECH_PACE = "vi_speech_pace"
 
     private val _state = MutableStateFlow(OfflineAiSettings())
     @Volatile
@@ -171,6 +179,7 @@ object OfflineAiPrefs {
             .putString(KEY_ACTIVE_VI_VOICE_ID, next.activeViVoiceId)
             .putString(KEY_ACTIVE_VI_VOICE_NAME, next.activeViVoiceName)
             .putInt(KEY_ACTIVE_VI_SPEAKER_ID, next.activeViSpeakerId.coerceAtLeast(0))
+            .putString(KEY_VI_SPEECH_PACE, next.viSpeechPace.name)
             .apply()
         _state.value = next
         return next
@@ -190,6 +199,7 @@ object OfflineAiPrefs {
         val levelName = prefs.getString(KEY_ENGLISH_LEVEL, EnglishLevel.AUTO.name)
         val viEngineName = prefs.getString(KEY_VI_TTS_ENGINE, VietnameseTtsEngine.AUTO.name)
         val viStyleName = prefs.getString(KEY_VI_VOICE_STYLE, VietnameseVoiceStyle.CUTE_ROBOT.name)
+        val viPaceName = prefs.getString(KEY_VI_SPEECH_PACE, VietnameseSpeechPace.NORMAL.name)
         return OfflineAiSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             activeModelPath = prefs.getString(KEY_MODEL_PATH, null)?.takeIf { it.isNotBlank() },
@@ -203,6 +213,7 @@ object OfflineAiPrefs {
             activeViVoiceId = prefs.getString(KEY_ACTIVE_VI_VOICE_ID, null)?.takeIf { it.isNotBlank() },
             activeViVoiceName = prefs.getString(KEY_ACTIVE_VI_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
             activeViSpeakerId = prefs.getInt(KEY_ACTIVE_VI_SPEAKER_ID, 0).coerceAtLeast(0),
+            viSpeechPace = VietnameseSpeechPace.entries.firstOrNull { it.name == viPaceName } ?: VietnameseSpeechPace.NORMAL,
         )
     }
 }

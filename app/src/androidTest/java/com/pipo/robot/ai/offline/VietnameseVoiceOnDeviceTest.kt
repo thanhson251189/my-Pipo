@@ -1,22 +1,40 @@
 package com.pipo.robot.ai.offline
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.PcmAudioPlayer
 import com.pipo.offlineai.SherpaVietnameseTtsEngine
 import com.pipo.offlineai.TransferState
+import com.pipo.offlineai.VietnameseSpeechPace
 import com.pipo.offlineai.VietnameseTtsEngine
 import com.pipo.offlineai.VietnameseVoiceCatalog
+import com.pipo.offlineai.VietnameseVoiceSettingsSection
 import com.pipo.offlineai.VietnameseVoiceStorage
 import com.pipo.offlineai.VietnameseVoiceStyle
 import com.pipo.offlineai.VietnameseVoiceTuning
+import com.pipo.robot.MainActivity
 import com.pipo.robot.voice.ToddlerVoice
+import android.content.Intent
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -255,6 +273,196 @@ class VietnameseVoiceOnDeviceTest {
             playMs >= (playDurSec * 850).toLong(),
         )
         SherpaVietnameseTtsEngine.unload()
+    }
+
+    @Test
+    fun minhAnhCuteRobotPacingAndSmoothEndingOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val presetId = "cake5-v4-int8"
+        val preset = VietnameseVoiceCatalog.presets.first { it.id == presetId }
+        assertNotNull("Install cake5-v4-int8 first", VietnameseVoiceStorage.resolveInstalled(ctx, presetId))
+
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.NEURAL_OFFLINE,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                viSpeechPace = VietnameseSpeechPace.NORMAL,
+                activeViVoiceId = presetId,
+                activeViVoiceName = preset.name,
+                activeViSpeakerId = 1, // Minh Anh
+            )
+        }
+
+        val sample = "Hôm nay trời mát quá, mình chơi cùng nhau nhé"
+        val normalTuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            isMaleVoice = false,
+            paceMultiplier = VietnameseSpeechPace.NORMAL.multiplier,
+        )
+        val slowTuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            isMaleVoice = false,
+            paceMultiplier = VietnameseSpeechPace.SLOW.multiplier,
+        )
+
+        val normalRes = SherpaVietnameseTtsEngine.synthesize(ctx, sample, normalTuned.synthesisSpeed, speakerId = 1)
+        val slowRes = SherpaVietnameseTtsEngine.synthesize(ctx, sample, slowTuned.synthesisSpeed, speakerId = 1)
+        assertTrue("NORMAL synth failed: ${normalRes.exceptionOrNull()}", normalRes.isSuccess)
+        assertTrue("SLOW synth failed: ${slowRes.exceptionOrNull()}", slowRes.isSuccess)
+
+        val normalSpeech = normalRes.getOrThrow()
+        val slowSpeech = slowRes.getOrThrow()
+        val normalPlaySr = (normalSpeech.sampleRate * normalTuned.playbackShift).toInt()
+        val slowPlaySr = (slowSpeech.sampleRate * slowTuned.playbackShift).toInt()
+        val normalDur = normalSpeech.pcm16.size.toFloat() / normalPlaySr
+        val slowDur = slowSpeech.pcm16.size.toFloat() / slowPlaySr
+
+        val tailCheckCount = (normalSpeech.sampleRate * 0.100f).toInt()
+        val normalTailMax = normalSpeech.pcm16.takeLast(tailCheckCount).maxOf { abs(it.toInt()) }
+        val slowTailMax = slowSpeech.pcm16.takeLast(tailCheckCount).maxOf { abs(it.toInt()) }
+
+        Log.i(
+            tag,
+            "Minh Anh NORMAL: speed=${"%.3f".format(normalTuned.synthesisSpeed)} shift=${"%.2f".format(normalTuned.playbackShift)} " +
+                "playDur=${"%.2f".format(normalDur)} s tailMax=$normalTailMax",
+        )
+        Log.i(
+            tag,
+            "Minh Anh SLOW: speed=${"%.3f".format(slowTuned.synthesisSpeed)} shift=${"%.2f".format(slowTuned.playbackShift)} " +
+                "playDur=${"%.2f".format(slowDur)} s tailMax=$slowTailMax",
+        )
+
+        assertTrue("Expected SLOW ($slowDur s) slower than NORMAL ($normalDur s)", slowDur > normalDur)
+        assertEquals("Expected silent tail for NORMAL", 0, normalTailMax)
+        assertEquals("Expected silent tail for SLOW", 0, slowTailMax)
+
+        val normalWav = File(ctx.cacheDir, "test_minh_anh_normal.wav")
+        val slowWav = File(ctx.cacheDir, "test_minh_anh_slow.wav")
+        try {
+            writeWav(normalWav, normalSpeech.pcm16, normalPlaySr)
+            writeWav(slowWav, slowSpeech.pcm16, slowPlaySr)
+            assertTrue(normalWav.length() > 10_000L)
+            assertTrue(slowWav.length() > 10_000L)
+        } finally {
+            normalWav.delete()
+            slowWav.delete()
+        }
+        SherpaVietnameseTtsEngine.unload()
+    }
+
+    @Test
+    fun renderVietnameseVoiceSettingsCardToPng() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val ctx = inst.targetContext
+        val preset = VietnameseVoiceCatalog.presets.first { it.id == "cake5-v4-int8" }
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.NEURAL_OFFLINE,
+                viVoiceStyle = VietnameseVoiceStyle.CUTE_ROBOT,
+                viSpeechPace = VietnameseSpeechPace.NORMAL,
+                activeViVoiceId = preset.id,
+                activeViVoiceName = preset.name,
+                activeViSpeakerId = 1,
+            )
+        }
+
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val activity = inst.startActivitySync(intent)
+        val widthPx = activity.resources.displayMetrics.widthPixels.coerceAtLeast(1080)
+        var composeView: ComposeView? = null
+        val decor = activity.window.decorView as ViewGroup
+
+        val renderedPng = File(ctx.cacheDir, "voice_settings_card.png")
+        try {
+            inst.runOnMainSync {
+                val cv = ComposeView(activity).apply {
+                    setBackgroundColor(Color.parseColor("#0D151D"))
+                    layoutParams = FrameLayout.LayoutParams(
+                        widthPx,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                    setContent {
+                        MaterialTheme {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(androidx.compose.ui.graphics.Color(0xFF0D151D)),
+                            ) {
+                                VietnameseVoiceSettingsSection()
+                            }
+                        }
+                    }
+                }
+                decor.addView(cv)
+                composeView = cv
+            }
+
+            inst.waitForIdleSync()
+            Thread.sleep(900L)
+
+            inst.runOnMainSync {
+                val view = composeView!!
+                val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+                val hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                view.measure(wSpec, hSpec)
+                val measuredH = view.measuredHeight.coerceAtLeast(200)
+                view.layout(0, 0, widthPx, measuredH)
+                val bitmap = Bitmap.createBitmap(widthPx, measuredH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                view.draw(canvas)
+                FileOutputStream(renderedPng).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                bitmap.recycle()
+                Log.i(tag, "Rendered UI card PNG: ${widthPx}x${measuredH} (${renderedPng.length()} B)")
+            }
+            assertTrue("Expected rendered PNG > 10 KB", renderedPng.length() > 10_000L)
+        } finally {
+            renderedPng.delete()
+            inst.runOnMainSync {
+                composeView?.let { decor.removeView(it) }
+            }
+        }
+    }
+
+    private fun writeWav(file: File, pcm: ShortArray, sampleRate: Int) {
+        val dataSize = pcm.size * 2
+        val byteRate = sampleRate * 2
+        val out = ByteArrayOutputStream(44 + dataSize)
+        fun writeAscii(s: String) = out.write(s.toByteArray(Charsets.US_ASCII))
+        fun writeLe16(v: Int) {
+            out.write(v and 0xFF)
+            out.write((v shr 8) and 0xFF)
+        }
+        fun writeLe32(v: Int) {
+            writeLe16(v and 0xFFFF)
+            writeLe16((v shr 16) and 0xFFFF)
+        }
+        writeAscii("RIFF")
+        writeLe32(36 + dataSize)
+        writeAscii("WAVE")
+        writeAscii("fmt ")
+        writeLe32(16)
+        writeLe16(1) // PCM
+        writeLe16(1) // mono
+        writeLe32(sampleRate)
+        writeLe32(byteRate)
+        writeLe16(2) // block align
+        writeLe16(16) // bits per sample
+        writeAscii("data")
+        writeLe32(dataSize)
+        for (sample in pcm) {
+            writeLe16(sample.toInt())
+        }
+        file.writeBytes(out.toByteArray())
     }
 
     @Test

@@ -136,6 +136,7 @@ object OfflineVoiceHook {
             moodRate = moodRate,
             volume = volume,
             isMaleVoice = isMaleVoice,
+            paceMultiplier = settings.viSpeechPace.multiplier,
         )
         runCatching {
             tts.setPitch(tuned.pitch)
@@ -174,6 +175,7 @@ object OfflineVoiceHook {
                 moodRate = moodRate,
                 volume = volume,
                 isMaleVoice = isMale,
+                paceMultiplier = settings.viSpeechPace.multiplier,
             )
             val result = SherpaVietnameseTtsEngine.synthesize(
                 context = app,

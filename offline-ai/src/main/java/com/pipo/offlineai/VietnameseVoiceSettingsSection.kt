@@ -167,6 +167,29 @@ fun VietnameseVoiceSettingsSection(
 
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Tốc độ đọc", color = textColor, fontWeight = FontWeight.Medium)
+            InfoBadge(
+                title = "Tốc độ đọc",
+                body = "Chậm rãi: rõ chữ, nhẹ nhàng, dễ nghe với trẻ nhỏ. Vừa phải: tốc độ tự nhiên mặc định đã chỉnh chậm hơn bản cũ. Nhanh nhẹn: hoạt bát hơn khi trả lời câu dài.",
+                tint = mutedColor,
+                onShow = { t, b -> infoDialog = t to b },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        SegmentedChoice(
+            options = VietnameseSpeechPace.entries,
+            selected = settings.viSpeechPace,
+            label = { it.label },
+            bgColor = cardHighlightColor,
+            accentColor = accentColor,
+            textColor = textColor,
+            onPick = { pace ->
+                OfflineAiPrefs.update(ctx) { it.copy(viSpeechPace = pace) }
+            },
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Bộ phát giọng Việt", color = textColor, fontWeight = FontWeight.Medium)
             InfoBadge(
                 title = "Bộ phát giọng Việt",
@@ -281,7 +304,7 @@ fun VietnameseVoiceSettingsSection(
                             color = textColor,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(

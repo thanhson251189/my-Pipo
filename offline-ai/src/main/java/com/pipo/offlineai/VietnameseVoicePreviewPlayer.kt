@@ -64,6 +64,7 @@ object VietnameseVoicePreviewPlayer {
                     moodRate = 1.05f,
                     volume = 1f,
                     isMaleVoice = isMale,
+                    paceMultiplier = settings.viSpeechPace.multiplier,
                 )
                 val result = SherpaVietnameseTtsEngine.synthesize(
                     context = app,
@@ -141,6 +142,7 @@ object VietnameseVoicePreviewPlayer {
                     moodRate = 1.05f,
                     volume = 1f,
                     isMaleVoice = isMale,
+                    paceMultiplier = settings.viSpeechPace.multiplier,
                 )
                 val spoken = VietnameseVoiceTuning.normalizeVietnameseForTts(SAMPLE_TEXT)
                 tts.setAudioAttributes(

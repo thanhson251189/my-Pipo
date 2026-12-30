@@ -40,7 +40,7 @@ class VietnameseVoiceTuningTest {
         )
         assertEquals(1.23f, boy.playbackShift, 0.001f)
         assertEquals(1.05f, boy.pitch, 0.001f)
-        assertEquals(1.12f, boy.rate, 0.001f)
+        assertEquals(1.06f, boy.rate, 0.001f)
         assertEquals(1.0f, boy.volume, 0.001f)
 
         val natural = VietnameseVoiceTuning.tuneAndroidVietnamese(
@@ -48,7 +48,7 @@ class VietnameseVoiceTuningTest {
         )
         assertEquals(1.0f, natural.playbackShift, 0.001f)
         assertEquals(0.94f, natural.pitch, 0.001f)
-        assertEquals(0.82f, natural.rate, 0.001f)
+        assertEquals(0.76f, natural.rate, 0.001f)
         assertEquals(0.0f, natural.volume, 0.001f)
     }
 
@@ -64,30 +64,52 @@ class VietnameseVoiceTuningTest {
             VietnameseVoiceStyle.PLAYFUL_BOY, 1.65f, 1.0f, 1f, isMaleVoice = true,
         )
 
-        assertEquals(1.16f, cute.playbackShift, 0.001f)
-        assertEquals(1.22f, boy.playbackShift, 0.001f)
+        assertEquals(1.14f, cute.playbackShift, 0.001f)
+        assertEquals(1.20f, boy.playbackShift, 0.001f)
         assertEquals(1.0f, natural.playbackShift, 0.001f)
         assertTrue(boy.playbackShift > cute.playbackShift)
         assertTrue(maleCute.playbackShift > cute.playbackShift)
         assertTrue(maleBoy.playbackShift > maleCute.playbackShift)
+
+        val effectiveRate = cute.synthesisSpeed * cute.playbackShift
+        assertTrue("Expected calm effective rate 0.78..0.92, got $effectiveRate", effectiveRate in 0.78f..0.92f)
+
+        val slow = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, paceMultiplier = VietnameseSpeechPace.SLOW.multiplier,
+        )
+        val normal = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, paceMultiplier = VietnameseSpeechPace.NORMAL.multiplier,
+        )
+        val brisk = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, paceMultiplier = VietnameseSpeechPace.BRISK.multiplier,
+        )
+        assertTrue(slow.synthesisSpeed < normal.synthesisSpeed)
+        assertTrue(normal.synthesisSpeed < brisk.synthesisSpeed)
     }
 
     @Test
     fun normalizeVietnameseForTtsCleansMarkupAndUnits() {
         val decomposed = Normalizer.normalize("Hôm nay *trời* 30°C... giảm 20% ({N})", Normalizer.Form.NFD)
         val out = VietnameseVoiceTuning.normalizeVietnameseForTts(decomposed)
-        assertEquals(Normalizer.normalize("Hôm nay trời 30 độ xê, giảm 20 phần trăm", Normalizer.Form.NFC), out)
+        assertEquals(Normalizer.normalize("Hôm nay trời 30 độ xê, giảm 20 phần trăm.", Normalizer.Form.NFC), out)
+        assertEquals("Bạn khỏe không?", VietnameseVoiceTuning.normalizeVietnameseForTts("Bạn khỏe không?"))
+        assertEquals("Tuyệt vời!", VietnameseVoiceTuning.normalizeVietnameseForTts("Tuyệt vời!"))
     }
 
     @Test
     fun floatToPcm16ClampsAndFadesEdges() {
-        val samples = FloatArray(400) { if (it % 2 == 0) 1.5f else -1.5f }
-        val pcm = VietnameseVoiceTuning.floatToPcm16(samples, sampleRate = 22_050)
-        assertEquals(400, pcm.size)
+        val samples = FloatArray(4000) { if (it % 2 == 0) 1.5f else -1.5f }
+        val sr = 22_050
+        val tailSilence = (sr * 0.140f).toInt()
+        val pcm = VietnameseVoiceTuning.floatToPcm16(samples, sampleRate = sr)
+        assertEquals(4000 + tailSilence, pcm.size)
         assertEquals(0, pcm.first().toInt())
         assertEquals(0, pcm.last().toInt())
-        assertEquals(Short.MAX_VALUE.toInt(), pcm[200].toInt())
-        assertEquals(-Short.MAX_VALUE.toInt(), pcm[201].toInt())
+        assertEquals(Short.MAX_VALUE.toInt(), pcm[1500].toInt())
+        assertEquals(-Short.MAX_VALUE.toInt(), pcm[1501].toInt())
+        // Trailing silence zone should stay at zero for a smooth ending.
+        assertEquals(0, pcm[4000].toInt())
+        assertEquals(0, pcm[pcm.size - 1].toInt())
 
         val withNaN = VietnameseVoiceTuning.floatToPcm16(floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY), 0)
         assertEquals(0, withNaN[0].toInt())

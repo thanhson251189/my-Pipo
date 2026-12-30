@@ -67,7 +67,7 @@ object SherpaVietnameseTtsEngine {
         return synchronized(lock) {
             try {
                 val tts = ensureLoadedLocked(files, displayName)
-                val safeSpeed = speed.coerceIn(0.6f, 1.4f)
+                val safeSpeed = speed.coerceIn(0.50f, 1.4f)
                 val maxSid = (tts.numSpeakers() - 1).coerceAtLeast(0)
                 val safeSid = requestedSid.coerceIn(0, maxSid)
                 val audio = tts.generate(text = normalized, sid = safeSid, speed = safeSpeed)
@@ -105,6 +105,8 @@ object SherpaVietnameseTtsEngine {
                 provider = "cpu",
             ),
             ruleFsts = files.ruleFstPath.orEmpty(),
+            // Longer inter-sentence pause so replies breathe naturally instead of rushing straight into silence.
+            silenceScale = 0.45f,
         )
         val created = OfflineTts(assetManager = null, config = config)
         loadedTts = created

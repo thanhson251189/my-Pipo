@@ -7,8 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -523,7 +526,8 @@ internal fun <T> SegmentedChoice(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(50))
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .padding(4.dp),
     ) {
@@ -532,10 +536,11 @@ internal fun <T> SegmentedChoice(
             Box(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(12.dp))
                     .background(if (chosen) accentColor else Color.Transparent)
                     .clickable { onPick(option) }
-                    .padding(vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -543,6 +548,10 @@ internal fun <T> SegmentedChoice(
                     color = if (chosen) Color(0xFF0F2A2A) else textColor,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
