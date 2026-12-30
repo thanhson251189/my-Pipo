@@ -68,4 +68,52 @@ class OfflineVoiceHookTest {
         assertTrue(!OfflineVoiceHook.shouldSpeakVietnamesePrompt(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.ENGLISH)))
         assertTrue(!OfflineVoiceHook.shouldSpeakVietnamesePrompt(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.AUTO)))
     }
+
+    @Test
+    fun decideSpeechRetryPreservesBusyRetryAndAvoidsPrematureOnlineFallback() {
+        // BUSY (8) and CLIENT (5) retry offline first when retry=true, then fall back online if preferOffline=true.
+        assertEquals(
+            SpeechRetryAction.RETRY_OFFLINE,
+            OfflineVoiceHook.decideSpeechRetry(error = 8, preferOffline = true, retry = true, elapsedMs = 200L, hasPartial = false),
+        )
+        assertEquals(
+            SpeechRetryAction.RETRY_OFFLINE,
+            OfflineVoiceHook.decideSpeechRetry(error = 5, preferOffline = true, retry = true, elapsedMs = 200L, hasPartial = false),
+        )
+        assertEquals(
+            SpeechRetryAction.RETRY_ONLINE,
+            OfflineVoiceHook.decideSpeechRetry(error = 8, preferOffline = true, retry = false, elapsedMs = 200L, hasPartial = false),
+        )
+        // Language unavailable (13) or network (2) falls back online immediately.
+        assertEquals(
+            SpeechRetryAction.RETRY_ONLINE,
+            OfflineVoiceHook.decideSpeechRetry(error = 13, preferOffline = true, retry = true, elapsedMs = 1_500L, hasPartial = false),
+        )
+        assertEquals(
+            SpeechRetryAction.RETRY_ONLINE,
+            OfflineVoiceHook.decideSpeechRetry(error = 2, preferOffline = true, retry = true, elapsedMs = 1_500L, hasPartial = false),
+        )
+        // NO_MATCH (7) after user waited >= 800 ms must NOT send audio online.
+        assertEquals(
+            SpeechRetryAction.NONE,
+            OfflineVoiceHook.decideSpeechRetry(error = 7, preferOffline = true, retry = true, elapsedMs = 1_800L, hasPartial = false),
+        )
+        assertEquals(
+            SpeechRetryAction.RETRY_ONLINE,
+            OfflineVoiceHook.decideSpeechRetry(error = 7, preferOffline = true, retry = true, elapsedMs = 300L, hasPartial = false),
+        )
+        // Permissions (9), audio (3), or partial speech already captured never retry.
+        assertEquals(
+            SpeechRetryAction.NONE,
+            OfflineVoiceHook.decideSpeechRetry(error = 9, preferOffline = true, retry = true, elapsedMs = 100L, hasPartial = false),
+        )
+        assertEquals(
+            SpeechRetryAction.NONE,
+            OfflineVoiceHook.decideSpeechRetry(error = 3, preferOffline = true, retry = true, elapsedMs = 100L, hasPartial = false),
+        )
+        assertEquals(
+            SpeechRetryAction.NONE,
+            OfflineVoiceHook.decideSpeechRetry(error = 13, preferOffline = true, retry = true, elapsedMs = 100L, hasPartial = true),
+        )
+    }
 }

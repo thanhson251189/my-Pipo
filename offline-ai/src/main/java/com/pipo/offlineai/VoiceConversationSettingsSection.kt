@@ -106,7 +106,7 @@ fun VoiceConversationSettingsSection(
             textColor = textColor,
             onPick = { lang ->
                 OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = lang) }
-                SherpaOfflineSttEngine.unload()
+                SherpaOfflineSttEngine.invalidateForSettingsAsync(ctx)
             },
         )
 
@@ -124,7 +124,7 @@ fun VoiceConversationSettingsSection(
                 OfflineAiPrefs.update(ctx) { it.copy(offlineSttEnabled = enabled) }
                 if (!enabled) {
                     TwoWayVoiceController.stop()
-                    SherpaOfflineSttEngine.unload()
+                    SherpaOfflineSttEngine.unloadAsync()
                 }
             },
         )

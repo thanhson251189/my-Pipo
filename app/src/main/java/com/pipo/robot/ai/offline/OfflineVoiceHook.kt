@@ -38,6 +38,12 @@ data class PreparedSpeech(
     val directRate: Float,
 )
 
+internal enum class SpeechRetryAction {
+    NONE,
+    RETRY_OFFLINE,
+    RETRY_ONLINE,
+}
+
 /** Coordinates Vietnamese voice selection, tuning, neural offline TTS, and recognizer locale. */
 object OfflineVoiceHook {
     private const val TAG = "PipoOfflineAI"
@@ -86,6 +92,33 @@ object OfflineVoiceHook {
         return BilingualSpeechSegmenter.split(text, lexicon)
     }
 
+    /** Chooses whether to retry offline, fall back online, or stop after a SpeechRecognizer error. */
+    internal fun decideSpeechRetry(
+        error: Int,
+        preferOffline: Boolean,
+        retry: Boolean,
+        elapsedMs: Long,
+        hasPartial: Boolean,
+    ): SpeechRetryAction {
+        if (hasPartial) return SpeechRetryAction.NONE
+        // ERROR_AUDIO (3), ERROR_INSUFFICIENT_PERMISSIONS (9) cannot be fixed by retrying online.
+        if (error == 3 || error == 9) return SpeechRetryAction.NONE
+        // ERROR_CLIENT (5), ERROR_RECOGNIZER_BUSY (8): retry offline once before giving up or falling online.
+        if (error == 5 || error == 8) {
+            return when {
+                retry -> SpeechRetryAction.RETRY_OFFLINE
+                preferOffline -> SpeechRetryAction.RETRY_ONLINE
+                else -> SpeechRetryAction.NONE
+            }
+        }
+        if (!preferOffline) return SpeechRetryAction.NONE
+        // Network/server/language/too-many-requests/cannot-check-support errors fall back without offline preference.
+        if (error in setOf(1, 2, 4, 11, 12, 13)) return SpeechRetryAction.RETRY_ONLINE
+        // Fast failure (< 800 ms) on timeout (6) or no-match (7) typically means offline pack is unavailable.
+        if (error in setOf(6, 7) && elapsedMs < 800L) return SpeechRetryAction.RETRY_ONLINE
+        return SpeechRetryAction.NONE
+    }
+
     fun cycleVoiceInputLanguage(context: Context): VoiceInputLanguage {
         val app = context.applicationContext
         val updated = OfflineAiPrefs.update(app) { current ->
@@ -96,7 +129,7 @@ object OfflineVoiceHook {
             }
             current.copy(voiceInputLanguage = next)
         }
-        SherpaOfflineSttEngine.unload()
+        SherpaOfflineSttEngine.invalidateForSettingsAsync(app)
         return updated.voiceInputLanguage
     }
 

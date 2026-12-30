@@ -248,6 +248,34 @@ object SherpaOfflineSttEngine {
         }
     }
 
+    /** Releases the recognizer off the caller's thread so UI toggles never stall on JNI locks. */
+    fun unloadAsync() {
+        warmupExecutor.execute {
+            synchronized(lock) {
+                releaseLocked()
+                _status.value = SttEngineStatus.Idle
+            }
+        }
+    }
+
+    /** Unloads the cached recognizer asynchronously only if current settings no longer match it. */
+    fun invalidateForSettingsAsync(context: Context) {
+        val app = context.applicationContext
+        warmupExecutor.execute {
+            synchronized(lock) {
+                val settings = OfflineAiPrefs.read(app)
+                val files = if (isAvailableFor(app)) OfflineSttStorage.resolveInstalled(app, settings.activeSttModelId) else null
+                val langCode = files?.let {
+                    if (it.engineType == OfflineSttEngineType.WHISPER) resolveWhisperLanguageCode(settings) else "vi"
+                }
+                if (files == null || loadedModelId != files.id || loadedLangCode != langCode) {
+                    releaseLocked()
+                    _status.value = SttEngineStatus.Idle
+                }
+            }
+        }
+    }
+
     private fun releaseLocked() {
         runCatching { loadedRecognizer?.release() }
             .onFailure { e -> Log.w(TAG, "Failed to release Sherpa STT: ${e.javaClass.simpleName}") }

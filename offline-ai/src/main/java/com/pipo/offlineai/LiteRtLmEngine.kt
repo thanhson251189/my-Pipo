@@ -67,6 +67,7 @@ object LiteRtLmEngine : OfflineTextEngine {
     private var loadedAccelerator: Accelerator? = null
     private var activeBackendLabel: String = ""
     @Volatile private var gpuUnavailable: Boolean = false
+    @Volatile private var pendingUnload: Boolean = false
 
     private var activeConversation: Conversation? = null
     private var activeSessionKey: String? = null
@@ -255,6 +256,30 @@ object LiteRtLmEngine : OfflineTextEngine {
     override fun unload() {
         warmupJob?.cancel()
         warmupJob = null
+        if (mutex.tryLock()) {
+            try {
+                pendingUnload = false
+                unloadLocked()
+            } finally {
+                mutex.unlock()
+            }
+        } else {
+            // Defer close until the in-flight JNI inference/warm-up releases the mutex.
+            pendingUnload = true
+            activeSessionKey = null
+            activeSessionTurns = MAX_SESSION_TURNS
+            warmupScope.launch {
+                mutex.withLock {
+                    if (pendingUnload) {
+                        pendingUnload = false
+                        unloadLocked()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unloadLocked() {
         closeConversationLocked()
         val toClose = activeEngine
         activeEngine = null
@@ -422,7 +447,7 @@ object LiteRtLmEngine : OfflineTextEngine {
             // Some Android devices pass initialize() on GPU and only fail OpenCL during the first inference.
             Log.w(TAG, "GPU inference failed (${e.javaClass.simpleName}: ${e.message}); falling back to CPU.")
             gpuUnavailable = true
-            unload()
+            unloadLocked()
             val cpuEngine = ensureEngineLocked(app, modelFile, Accelerator.CPU)
             activeBackendLabel = "CPU (fallback)"
             _status.value = EngineStatus.Ready(activeBackendLabel)
@@ -437,9 +462,11 @@ object LiteRtLmEngine : OfflineTextEngine {
         val modelPath = modelFile.absolutePath
         val existing = activeEngine
         if (existing != null && loadedModelPath == modelPath && loadedAccelerator == accelerator) {
+            pendingUnload = false
             return existing
         }
-        unload()
+        pendingUnload = false
+        unloadLocked()
         _status.value = EngineStatus.Loading
         Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
         val cacheDir = context.cacheDir.absolutePath

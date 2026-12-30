@@ -219,6 +219,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var voiceConvo by mutableStateOf(false)
     var voiceConvoActive by mutableStateOf(false) // my-Pipo:
     private var offlineTwoWayRunning = false // my-Pipo:
+    private var offlineTwoWayFailedInSession = false // my-Pipo:
     private var silenceNudges = 0 // my-Pipo:
     private var chatJob: kotlinx.coroutines.Job? = null // my-Pipo:
     private var relistenReadyAt = 0f
@@ -3436,8 +3437,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                                 }
                             }
                             remember(t, ai)
-                            respond("", res)
                         }
+                        respond("", res) // my-Pipo: always run matched action even if final guard returned null
                         return@launch
                     }
                     val line = ai ?: when {
@@ -3729,9 +3730,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** He always asks first. The first time, he says where the photo goes. */
     private fun askToLook() {
-        if (brain === NoBrain || !phoneState.online) { enqueue(Beat.Say("I can't see through the camera without the internet. My eyes need wifi. Weird, I know.", Sfx.SIGH)); return }
+        val offlineVision = com.pipo.robot.ai.offline.OfflineAiHook.canLookOffline(getApplication()) // my-Pipo:
+        if (!offlineVision && (brain === NoBrain || !phoneState.online)) { enqueue(Beat.Say("I can't see through the camera without the internet. My eyes need wifi. Weird, I know.", Sfx.SIGH)); return } // my-Pipo:
         val first = repo.read { !it.cooldowns.containsKey("look:consent") }
-        val ask = if (first) "Can I look through your camera? It takes one photo. It goes to an online AI (Google's, or Groq's if Google is busy) so I can see it, and I don't keep it." else "Can I look? One photo!"
+        val ask = if (first) {
+            if (offlineVision) "Can I look through your camera? It takes one photo. I look at it right on your phone (offline), and I don't keep it." // my-Pipo:
+            else "Can I look through your camera? It takes one photo. It goes to an online AI (Google's, or Groq's if Google is busy) so I can see it, and I don't keep it."
+        } else "Can I look? One photo!"
         enqueue(Beat.Do { rig.lookAt(0f, 0.35f, 3f) }, Beat.Act(AnimState.CURIOUS, 0.6f, Expr.EXCITED), Beat.Say(ask, Sfx.BEEP, listOf(
             Choice("Yes, look") { repo.mutate(notify = false) { it.cooldowns["look:consent"] = System.currentTimeMillis() }; openLook() },
             Choice("Not now") { enqueue(Beat.Say("Okay. My eyes are closed. Mostly.", Sfx.BOOP)) },
@@ -3811,7 +3816,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val bmp = withContext(Dispatchers.IO) { runCatching { decodeSmall(uri) }.getOrNull() }
             if (bmp == null) { enqueue(Beat.Say(Dialogue.pick(Dialogue.brainWeird, rng) + " I couldn't see it.", Sfx.SIGH)); return@launch }
-            if (brain !== NoBrain && phoneState.online) { see(bmp, fromCamera = false); return@launch }
+            if (com.pipo.robot.ai.offline.OfflineAiHook.canLookOffline(getApplication()) || (brain !== NoBrain && phoneState.online)) { see(bmp, fromCamera = false); return@launch } // my-Pipo:
             photo = bmp
             val pool = describe(bmp)
             interrupt(); leaveBed(); activity = null
@@ -3896,7 +3901,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startListening(followUp: Boolean = false) {
         val app = getApplication<Application>() // my-Pipo:
-        val offlineReady = com.pipo.robot.ai.offline.OfflineVoiceHook.isOfflineSttReady(app) // my-Pipo:
+        if (!followUp) offlineTwoWayFailedInSession = false // my-Pipo:
+        val offlineReady = !offlineTwoWayFailedInSession && com.pipo.robot.ai.offline.OfflineVoiceHook.isOfflineSttReady(app) // my-Pipo:
         if (!speech.available && !offlineReady) {
             interrupt()
             enqueue(Beat.Say("I can't hear on this phone. My ears aren't installed.", Sfx.SIGH))
@@ -3940,9 +3946,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         override fun onError(message: String) {
                             viewModelScope.launch(Dispatchers.Main.immediate) {
+                                Log.w("PipoOfflineAI", "Offline two-way mic error: $message")
                                 offlineTwoWayRunning = false
-                                if (voiceConvo && speech.available) startSystemListening(followUp = true)
-                                else stopListening()
+                                offlineTwoWayFailedInSession = true // my-Pipo: prevent retry loop on broken offline mic
+                                if (voiceConvo && speech.available) {
+                                    listening = true
+                                    heard = ""
+                                    startSystemListening(followUp = false)
+                                } else {
+                                    stopListening()
+                                    enqueue(Beat.Say(message, Sfx.SIGH))
+                                }
                             }
                         }
                     },
@@ -3994,9 +4008,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Cycles mic input language (Auto -> VN -> EN -> Auto) and restarts listening immediately. */
     fun cycleVoiceInputLanguage() { // my-Pipo:
+        val wasActive = voiceConvoActive || listening
+        if (wasActive) stopListening()
         com.pipo.robot.ai.offline.OfflineVoiceHook.cycleVoiceInputLanguage(getApplication())
-        stopListening()
-        startListening(followUp = false)
+        if (wasActive) startListening(followUp = false)
     }
 
     /** Tap "Ngắt lời" during a two-way voice session to stop Pipo and listen immediately. */
@@ -4026,7 +4041,19 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** After he's said his answer out loud, he listens for yours. */
     private fun stepVoiceConvo() {
         if (offlineTwoWayRunning) { // my-Pipo:
-            if (!onScreen || away || navRequest != null) { stopListening(); return }
+            // Do not kill mic on transient !onScreen (e.g. returning from runtime permission dialog);
+            // onPause() already stops the mic when the app actually leaves the foreground.
+            if (!onScreen) return
+            if (away || navRequest != null) { stopListening(); return }
+            if (!com.pipo.offlineai.TwoWayVoiceController.isRunning()) {
+                // Wait for Main-dispatched onError() to decide fallback instead of cancelling voiceConvo early.
+                if (com.pipo.offlineai.TwoWayVoiceController.endedWithError()) return
+                offlineTwoWayRunning = false
+                listening = false
+                voiceConvoActive = false
+                voiceConvo = false
+                return
+            }
             com.pipo.robot.ai.offline.OfflineVoiceHook.syncTwoWayPlayback(
                 speaking = voice.speaking || cur is Beat.Say || beats.any { it is Beat.Say },
                 thinking = aiThinking,

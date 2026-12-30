@@ -266,7 +266,7 @@ object OfflineSttStorage {
         val current = OfflineAiPrefs.read(app)
         if (current.activeSttModelId == safeId) {
             TwoWayVoiceController.stop()
-            SherpaOfflineSttEngine.unload()
+            SherpaOfflineSttEngine.unloadAsync()
             OfflineAiPrefs.update(app) {
                 it.copy(activeSttModelId = null, activeSttModelName = null)
             }
@@ -280,7 +280,7 @@ object OfflineSttStorage {
     private fun activateModel(context: Context, modelId: String, displayName: String) {
         val current = OfflineAiPrefs.read(context)
         if (current.activeSttModelId != modelId) {
-            SherpaOfflineSttEngine.unload()
+            SherpaOfflineSttEngine.unloadAsync()
         }
         OfflineAiPrefs.update(context) {
             it.copy(

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 interface TwoWayVoiceCallbacks {
     fun onTranscript(text: String)
@@ -46,6 +47,8 @@ object TwoWayVoiceController {
 
     private val running = AtomicBoolean(false)
     private val forceListenFlag = AtomicBoolean(false)
+    private val sessionGen = AtomicLong(0L)
+    private val syncGuard = TwoWaySyncGuard()
 
     @Volatile
     private var pipoSpeaking = false
@@ -54,21 +57,51 @@ object TwoWayVoiceController {
     private var pipoThinking = false
 
     @Volatile
+    private var endedByError = false
+
+    @Volatile
     private var captureThread: Thread? = null
+
+    @Volatile
+    private var lastStoppedThread: Thread? = null
+
+    @Volatile
+    private var activeRecord: AudioRecord? = null
+
+    internal fun preferredAudioSources(bargeInEnabled: Boolean): IntArray =
+        if (bargeInEnabled) {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+            )
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+            )
+        }
 
     fun isRunning(): Boolean = running.get()
 
+    fun endedWithError(): Boolean = endedByError
+
     fun syncPlaybackState(speaking: Boolean, thinking: Boolean) {
-        pipoSpeaking = speaking
-        pipoThinking = thinking
+        val nowMs = SystemClock.elapsedRealtime()
+        val (effectiveSpeaking, effectiveThinking) = synchronized(syncGuard) {
+            syncGuard.reconcile(nowMs, speaking, thinking)
+        }
+        pipoSpeaking = effectiveSpeaking
+        pipoThinking = effectiveThinking
         if (!running.get()) return
         when {
-            speaking && _phase.value != TwoWayVoicePhase.SPEAKING -> _phase.value = TwoWayVoicePhase.SPEAKING
-            !speaking && thinking && _phase.value != TwoWayVoicePhase.THINKING -> _phase.value = TwoWayVoicePhase.THINKING
+            effectiveSpeaking && _phase.value != TwoWayVoicePhase.SPEAKING -> _phase.value = TwoWayVoicePhase.SPEAKING
+            !effectiveSpeaking && effectiveThinking && _phase.value != TwoWayVoicePhase.THINKING -> _phase.value = TwoWayVoicePhase.THINKING
         }
     }
 
     fun forceListenNow() {
+        synchronized(syncGuard) { syncGuard.reset() }
         pipoSpeaking = false
         pipoThinking = false
         forceListenFlag.set(true)
@@ -82,13 +115,10 @@ object TwoWayVoiceController {
         if (!SherpaOfflineSttEngine.isAvailableFor(app)) return false
         if (running.get()) return true
 
-        val settings = OfflineAiPrefs.read(app)
-        val vad = SherpaOfflineSttEngine.createVad(app, kidFriendly = settings.kidFriendlyVoice)
-            .getOrElse { t ->
-                Log.w(TAG, "Two-way voice could not create VAD: ${t.message}")
-                return false
-            }
-
+        val myGen = sessionGen.incrementAndGet()
+        val prevThread = lastStoppedThread
+        endedByError = false
+        synchronized(syncGuard) { syncGuard.reset() }
         running.set(true)
         forceListenFlag.set(false)
         pipoSpeaking = false
@@ -98,7 +128,7 @@ object TwoWayVoiceController {
         _micLevel.value = 0f
 
         val thread = Thread({
-            runCaptureLoop(app, vad, callbacks)
+            runCaptureLoop(myGen, prevThread, app, callbacks)
         }, "pipo-twoway-ears").apply {
             isDaemon = true
             start()
@@ -108,12 +138,21 @@ object TwoWayVoiceController {
     }
 
     fun stop() {
+        // Advance sessionGen first so a stopping thread cannot touch state or fire onError into a new session.
+        sessionGen.incrementAndGet()
         val wasRunning = running.getAndSet(false)
         val thread = captureThread
         captureThread = null
+        val rec = activeRecord
+        activeRecord = null
+        if (thread != null) lastStoppedThread = thread
         if (wasRunning) {
+            // AudioRecord.read(READ_BLOCKING) ignores Thread.interrupt(); stop() unblocks it without blocking Main.
+            runCatching { rec?.stop() }
             runCatching { thread?.interrupt() }
         }
+        synchronized(syncGuard) { syncGuard.reset() }
+        endedByError = false
         _usingOfflineStt.value = false
         _micLevel.value = 0f
         _phase.value = TwoWayVoicePhase.IDLE
@@ -123,42 +162,85 @@ object TwoWayVoiceController {
     }
 
     @SuppressLint("MissingPermission")
+    private fun openAudioRecord(preferBargeIn: Boolean, bufferBytes: Int): Pair<AudioRecord, Int>? {
+        for (source in preferredAudioSources(preferBargeIn)) {
+            val candidate = runCatching {
+                AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferBytes,
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "AudioRecord ctor failed for source=$source: ${e.javaClass.simpleName}: ${e.message}")
+            }.getOrNull() ?: continue
+            if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                Log.w(TAG, "AudioRecord not initialized for source=$source")
+                runCatching { candidate.release() }
+                continue
+            }
+            val started = runCatching { candidate.startRecording() }
+                .onFailure { e -> Log.w(TAG, "AudioRecord startRecording failed for source=$source: ${e.javaClass.simpleName}") }
+                .isSuccess
+            if (started && candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                return candidate to source
+            }
+            Log.w(TAG, "AudioRecord did not enter RECORDING state for source=$source")
+            runCatching {
+                candidate.stop()
+                candidate.release()
+            }
+        }
+        return null
+    }
+
+    @SuppressLint("MissingPermission")
     private fun runCaptureLoop(
+        myGen: Long,
+        prevThread: Thread?,
         app: Context,
-        vad: Vad,
         callbacks: TwoWayVoiceCallbacks,
     ) {
+        var vad: Vad? = null
         var record: AudioRecord? = null
         var aec: AcousticEchoCanceler? = null
         var ns: NoiseSuppressor? = null
         try {
-            val initialSettings = OfflineAiPrefs.read(app)
-            val audioSource = if (initialSettings.bargeInEnabled) {
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
-            } else {
-                MediaRecorder.AudioSource.VOICE_RECOGNITION
+            // Wait for any previous session thread off Main so AudioRecord handles never overlap.
+            if (prevThread != null && prevThread !== Thread.currentThread()) {
+                runCatching { prevThread.join(2_500L) }
             }
+            if (sessionGen.get() != myGen || !running.get()) return
+
+            val initialSettings = OfflineAiPrefs.read(app)
+            vad = SherpaOfflineSttEngine.createVad(app, kidFriendly = initialSettings.kidFriendlyVoice)
+                .getOrElse { t ->
+                    Log.w(TAG, "Two-way voice could not create VAD: ${t.message}")
+                    failAndStop(myGen, callbacks, "Không khởi tạo được bộ phát hiện giọng nói offline.")
+                    return
+                }
+            if (sessionGen.get() != myGen || !running.get()) return
+
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
             if (minBuf <= 0) {
-                failAndStop(callbacks, "Thiết bị không hỗ trợ ghi âm 16 kHz.")
+                failAndStop(myGen, callbacks, "Thiết bị không hỗ trợ ghi âm 16 kHz.")
                 return
             }
             val bufferBytes = maxOf(minBuf * 2, CHUNK_SAMPLES * 2 * 4)
-            record = AudioRecord(
-                audioSource,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferBytes,
-            )
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                failAndStop(callbacks, "Không khởi tạo được micro.")
+            val opened = openAudioRecord(initialSettings.bargeInEnabled, bufferBytes)
+            if (opened == null) {
+                failAndStop(myGen, callbacks, "Không khởi tạo được micro.")
                 return
             }
+            record = opened.first
+            val audioSource = opened.second
+            if (sessionGen.get() != myGen || !running.get()) return
+            activeRecord = record
 
             var hasAec = false
             if (AcousticEchoCanceler.isAvailable()) {
@@ -178,12 +260,6 @@ object TwoWayVoiceController {
                     Log.w(TAG, "NoiseSuppressor setup failed: ${e.javaClass.simpleName}")
                 }
             }
-
-            record.startRecording()
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                failAndStop(callbacks, "Không thể bắt đầu thu âm.")
-                return
-            }
             Log.i(TAG, "Two-way AudioRecord started: source=$audioSource, hasAec=$hasAec, ns=${ns?.enabled == true}")
 
             val pcmBuf = ShortArray(CHUNK_SAMPLES)
@@ -197,10 +273,11 @@ object TwoWayVoiceController {
             var wasSpeaking = false
             var acousticTailUntilMs = 0L
 
-            while (running.get() && !Thread.currentThread().isInterrupted) {
+            while (running.get() && sessionGen.get() == myGen && !Thread.currentThread().isInterrupted) {
                 val read = record.read(pcmBuf, 0, CHUNK_SAMPLES, AudioRecord.READ_BLOCKING)
+                if (sessionGen.get() != myGen || !running.get()) break
                 if (read < 0) {
-                    failAndStop(callbacks, "Lỗi đọc dữ liệu micro ($read).")
+                    failAndStop(myGen, callbacks, "Lỗi đọc dữ liệu micro ($read).")
                     return
                 }
                 if (read == 0) continue
@@ -241,6 +318,7 @@ object TwoWayVoiceController {
                     if (settings.bargeInEnabled) {
                         vad.acceptWaveform(chunk)
                         if (bargeInDetector.onFrame(nowMs, vad.isSpeechDetected(), rms, hasAec)) {
+                            synchronized(syncGuard) { syncGuard.onBargeIn(nowMs) }
                             pipoSpeaking = false
                             pipoThinking = false
                             wasSpeaking = false
@@ -254,7 +332,7 @@ object TwoWayVoiceController {
                             preRoll.clear()
                             silenceTracker.onSpeechActivity(nowMs)
                             _phase.value = TwoWayVoicePhase.HEARING
-                            callbacks.onBargeIn()
+                            if (sessionGen.get() == myGen) callbacks.onBargeIn()
                         }
                     }
                     continue
@@ -298,7 +376,7 @@ object TwoWayVoiceController {
                     _phase.value = TwoWayVoicePhase.LISTENING
                 }
 
-                while (!vad.empty() && running.get()) {
+                while (!vad.empty() && running.get() && sessionGen.get() == myGen) {
                     val segment = vad.front()
                     vad.pop()
                     val samples = segment.samples
@@ -309,9 +387,11 @@ object TwoWayVoiceController {
                             Log.w(TAG, "Two-way transcription error: ${err.message}")
                             ""
                         }
-                    if (!running.get()) return
+                    if (!running.get() || sessionGen.get() != myGen) return
                     if (text.isNotBlank()) {
-                        silenceTracker.onUserSpoke(SystemClock.elapsedRealtime())
+                        val spokeAt = SystemClock.elapsedRealtime()
+                        silenceTracker.onUserSpoke(spokeAt)
+                        synchronized(syncGuard) { syncGuard.onTranscript(spokeAt) }
                         pipoThinking = true
                         _phase.value = TwoWayVoicePhase.THINKING
                         callbacks.onTranscript(text)
@@ -321,14 +401,16 @@ object TwoWayVoiceController {
                     }
                 }
 
-                if (!speechNow && !pipoThinking && !pipoSpeaking) {
+                if (!speechNow && !pipoThinking && !pipoSpeaking && sessionGen.get() == myGen) {
                     when (silenceTracker.poll(nowMs, kidFriendly = settings.kidFriendlyVoice)) {
                         SilenceNudgeTracker.SilenceAction.GENTLE_NUDGE -> {
+                            synchronized(syncGuard) { syncGuard.onGentleNudge(nowMs) }
                             pipoSpeaking = true
                             _phase.value = TwoWayVoicePhase.SPEAKING
-                            callbacks.onGentleNudge()
+                            if (sessionGen.get() == myGen) callbacks.onGentleNudge()
                         }
                         SilenceNudgeTracker.SilenceAction.IDLE_GOODBYE -> {
+                            if (sessionGen.get() != myGen) return
                             running.set(false)
                             _usingOfflineStt.value = false
                             _micLevel.value = 0f
@@ -341,19 +423,21 @@ object TwoWayVoiceController {
                 }
             }
         } catch (t: Throwable) {
-            if (running.get()) {
+            if (running.get() && sessionGen.get() == myGen) {
                 Log.w(TAG, "Two-way capture loop crashed: ${t.javaClass.simpleName}: ${t.message}")
-                failAndStop(callbacks, "Lỗi micro offline: ${t.message ?: t.javaClass.simpleName}")
+                failAndStop(myGen, callbacks, "Lỗi micro offline: ${t.message ?: t.javaClass.simpleName}")
             }
         } finally {
+            if (activeRecord === record) activeRecord = null
             runCatching { ns?.release() }
             runCatching { aec?.release() }
             runCatching {
                 record?.stop()
                 record?.release()
             }
-            runCatching { vad.release() }
-            if (!running.get()) {
+            runCatching { vad?.release() }
+            if (lastStoppedThread === Thread.currentThread()) lastStoppedThread = null
+            if (sessionGen.get() == myGen && !running.get()) {
                 _usingOfflineStt.value = false
                 _micLevel.value = 0f
                 _phase.value = TwoWayVoicePhase.IDLE
@@ -361,7 +445,9 @@ object TwoWayVoiceController {
         }
     }
 
-    private fun failAndStop(callbacks: TwoWayVoiceCallbacks, message: String) {
+    private fun failAndStop(myGen: Long, callbacks: TwoWayVoiceCallbacks, message: String) {
+        if (sessionGen.get() != myGen) return
+        endedByError = true
         running.set(false)
         _usingOfflineStt.value = false
         _micLevel.value = 0f

@@ -53,4 +53,48 @@ class BilingualSpeechSegmenterTest {
 
         assertTrue(BilingualSpeechSegmenter.split("   ").isEmpty())
     }
+
+    @Test
+    fun keepsVietnameseSentenceIntactWithPipoNibAndCommonWords() {
+        val viLexicon = setOf(
+            "xin", "chào", "mình", "là", "nè", "hôm", "nay", "bé", "thấy", "thế", "nào",
+            "và", "đang", "chơi", "dưới", "bụi", "cam", "trong", "anh",
+        )
+        val greet = "Xin chào! Mình là Pipo nè, hôm nay bé thấy thế nào?"
+        assertEquals(
+            listOf(BilingualSpeechChunk(greet, isEnglish = false)),
+            BilingualSpeechSegmenter.split(greet, viLexicon),
+        )
+        assertEquals(
+            listOf(BilingualSpeechChunk(greet, isEnglish = false)),
+            BilingualSpeechSegmenter.split(greet),
+        )
+
+        val playful = "Pipo và Nib đang chơi dưới bụi tre nè! Haha!"
+        assertEquals(
+            listOf(BilingualSpeechChunk(playful, isEnglish = false)),
+            BilingualSpeechSegmenter.split(playful, viLexicon),
+        )
+        assertEquals(
+            listOf(BilingualSpeechChunk(playful, isEnglish = false)),
+            BilingualSpeechSegmenter.split(playful),
+        )
+
+        // Ensure mixed English words still split properly.
+        assertEquals(
+            listOf(
+                BilingualSpeechChunk("Quả cam trong tiếng Anh là", isEnglish = false),
+                BilingualSpeechChunk("orange.", isEnglish = true),
+            ),
+            BilingualSpeechSegmenter.split("Quả cam trong tiếng Anh là orange.", viLexicon),
+        )
+        assertEquals(
+            listOf(
+                BilingualSpeechChunk("Từ", isEnglish = false),
+                BilingualSpeechChunk("orange", isEnglish = true),
+                BilingualSpeechChunk("nghĩa là quả cam nhé!", isEnglish = false),
+            ),
+            BilingualSpeechSegmenter.split("Từ 'orange' nghĩa là quả cam nhé!", viLexicon),
+        )
+    }
 }

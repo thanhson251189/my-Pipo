@@ -19,10 +19,20 @@ object BilingualSpeechSegmenter {
     private val asciiWordRegex = Regex("^[A-Za-z][A-Za-z'-]*$")
     private val nonViLettersRegex = Regex("[fjwz]", RegexOption.IGNORE_CASE)
     private val englishPatternRegex = Regex(
-        "(ge|ce|le|se|ze|ve|ke|re|ed|ing|tion|sion|ment|ness|ly)$|" +
+        "(ing|tion|sion|ment|ness)$|" +
             "^(bl|br|cl|cr|dr|fl|fr|gl|gr|pl|pr|sc|sk|sl|sm|sn|sp|st|sw|tw)|" +
             "(sh|wh|ck|oo|ee|ea|ou|ow|aw|ew|pp|tt|ll|ss|rr|dd|bb|gg)",
         RegexOption.IGNORE_CASE,
+    )
+    private val englishShortSuffixRegex = Regex(
+        "(ge|ce|le|se|ze|ve|ke|re|ed|ly)$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val viKeepWords = setOf(
+        "pipo", "nib", "bolt",
+        "haha", "hihi", "huhu", "hehe", "hoho",
+        "alo", "nha", "nhe", "nhi", "oi", "ui", "oa", "oai", "hm", "hmm", "uh", "um",
+        "tre", "ve", "le", "ke", "re", "ghe", "khe", "me", "be", "de", "xe", "he", "che", "nghe",
     )
     private val leadingPunctRegex = Regex("^[\"'“”‘’(\\[{]+")
     private val trailingPunctRegex = Regex("[\"'“”‘’)\\]}.,!?;:…]+$")
@@ -95,7 +105,10 @@ object BilingualSpeechSegmenter {
 
             tags[i] = when {
                 quotedThis -> TokenLang.EN
-                nonViLettersRegex.containsMatchIn(lower) || englishPatternRegex.containsMatchIn(lower) -> TokenLang.EN
+                lower in viKeepWords && !precededByCue(rawTokens, i) -> TokenLang.VI
+                nonViLettersRegex.containsMatchIn(lower) ||
+                    englishPatternRegex.containsMatchIn(lower) ||
+                    (lower.length >= 4 && englishShortSuffixRegex.containsMatchIn(lower)) -> TokenLang.EN
                 viLexicon.isNotEmpty() && lower !in viLexicon -> TokenLang.EN
                 else -> TokenLang.AMBIGUOUS_ASCII
             }

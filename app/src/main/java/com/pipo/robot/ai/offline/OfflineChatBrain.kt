@@ -148,9 +148,10 @@ internal fun buildOfflineSystemPrompt(
 }
 
 /** Strips hidden <think> tags, stage directions, and emojis while keeping inter-word spacing for streaming display. */
-internal fun visibleStreamingText(raw: String): String =
+internal fun visibleStreamingText(raw: String, unwrapSingleAsterisks: Boolean = false): String =
     stripMarkdownFormatting(
-        raw.replace(thinkBlockRegex, "").replace(openThinkRegex, "")
+        raw.replace(thinkBlockRegex, "").replace(openThinkRegex, ""),
+        unwrapSingleAsterisks = unwrapSingleAsterisks,
     )
         .replace(emojiRegex, "")
         .trimStart()
@@ -235,9 +236,10 @@ class OfflineChatBrain internal constructor(
         )
 
         var lastEmitted = ""
+        val unwrapSingle = settings.chatMode == ChatMode.ENGLISH_TUTOR
         val partialCallback: ((String) -> Unit)? = if (onPartial != null) {
             { raw ->
-                val cleaned = visibleStreamingText(raw)
+                val cleaned = visibleStreamingText(raw, unwrapSingleAsterisks = unwrapSingle)
                 if (cleaned.isNotEmpty() && cleaned.length >= lastEmitted.length + 2) {
                     lastEmitted = cleaned
                     onPartial(cleaned)
@@ -322,6 +324,11 @@ object OfflineAiHook {
         is OfflineChatBrain -> brain.replyStreaming(userText, ctx, onPartial)
         is OfflineWithOnlineFallbackBrain -> brain.replyStreaming(userText, ctx, onPartial)
         else -> brain.reply(userText, ctx)
+    }
+
+    fun canLookOffline(context: Context): Boolean {
+        val app = context.applicationContext
+        return OfflineAiPrefs.isReady(app) && LiteRtLmEngine.supportsVision(app)
     }
 
     suspend fun look(context: Context, jpeg: ByteArray, ctx: BrainContext): Sight? {

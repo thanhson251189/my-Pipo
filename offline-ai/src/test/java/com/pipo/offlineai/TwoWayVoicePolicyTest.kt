@@ -76,4 +76,42 @@ class TwoWayVoicePolicyTest {
         assertEquals("en", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.VIETNAMESE, voiceInputLanguage = VoiceInputLanguage.ENGLISH)))
         assertEquals("", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.AUTO)))
     }
+
+    @Test
+    fun preferredAudioSourcesFallbackOrder() {
+        val withBargeIn = TwoWayVoiceController.preferredAudioSources(bargeInEnabled = true)
+        assertEquals(3, withBargeIn.size)
+        val withoutBargeIn = TwoWayVoiceController.preferredAudioSources(bargeInEnabled = false)
+        assertEquals(2, withoutBargeIn.size)
+        assertEquals(withBargeIn[1], withoutBargeIn[0])
+        assertEquals(withBargeIn[2], withoutBargeIn[1])
+    }
+
+    @Test
+    fun syncGuardProtectsBargeInTranscriptAndNudgeFromStaleSync() {
+        val guard = TwoWaySyncGuard(holdMs = 800L)
+
+        // Barge-in ignores stale speaking=true until speaking=false arrives or hold expires.
+        guard.onBargeIn(nowMs = 1_000L)
+        assertEquals(false to false, guard.reconcile(1_050L, incomingSpeaking = true, incomingThinking = false))
+        assertEquals(false to false, guard.reconcile(1_100L, incomingSpeaking = false, incomingThinking = false))
+        assertEquals(true to false, guard.reconcile(1_120L, incomingSpeaking = true, incomingThinking = false))
+
+        // Transcript holds thinking=true against stale false/false until Main starts thinking/speaking or timeout.
+        guard.onTranscript(nowMs = 2_000L)
+        assertEquals(false to true, guard.reconcile(2_050L, incomingSpeaking = false, incomingThinking = false))
+        assertEquals(false to true, guard.reconcile(2_120L, incomingSpeaking = false, incomingThinking = true))
+        assertEquals(false to false, guard.reconcile(2_200L, incomingSpeaking = false, incomingThinking = false))
+
+        // Transcript hold also releases after holdMs even if Main never sets thinking.
+        guard.onTranscript(nowMs = 2_300L)
+        assertEquals(false to true, guard.reconcile(2_900L, incomingSpeaking = false, incomingThinking = false))
+        assertEquals(false to false, guard.reconcile(3_100L, incomingSpeaking = false, incomingThinking = false))
+
+        // Gentle nudge holds speaking=true until speaking=true arrives or hold expires.
+        guard.onGentleNudge(nowMs = 4_000L)
+        assertEquals(true to false, guard.reconcile(4_050L, incomingSpeaking = false, incomingThinking = false))
+        assertEquals(true to false, guard.reconcile(4_150L, incomingSpeaking = true, incomingThinking = false))
+        assertEquals(false to false, guard.reconcile(4_200L, incomingSpeaking = false, incomingThinking = false))
+    }
 }

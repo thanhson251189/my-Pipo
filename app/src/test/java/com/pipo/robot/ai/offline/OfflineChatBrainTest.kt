@@ -220,6 +220,10 @@ class OfflineChatBrainTest {
             "Quả cam là orange.",
             visibleStreamingText("Quả cam là **orange**."),
         )
+        assertEquals(
+            "Quả cam là orange.",
+            visibleStreamingText("Quả cam là *orange*.", unwrapSingleAsterisks = true),
+        )
     }
 
     @Test

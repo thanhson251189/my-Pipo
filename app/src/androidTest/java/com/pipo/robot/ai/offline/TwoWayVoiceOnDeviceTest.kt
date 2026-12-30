@@ -308,6 +308,13 @@ class TwoWayVoiceOnDeviceTest {
         assertTrue("Expected audible EN segment (len > 4000), got ${enPcm.size}", enPcm.size > 4_000)
         assertTrue("Expected audible EN segment (peak > 500), got $enPeak", enPeak > 500)
 
+        // Verify pure Vietnamese sentences containing "Pipo" stay a single Vietnamese chunk with real lexicon-vi.txt.
+        val pureVi = "Xin chào! Mình là Pipo nè, hôm nay bé thấy thế nào?"
+        val pureViSegs = OfflineVoiceHook.splitBilingualSpeech(ctx, pureVi)
+        Log.i(tag, "Pure VI with Pipo segments: $pureViSegs")
+        assertEquals("Expected single VI chunk for sentence containing Pipo, got $pureViSegs", 1, pureViSegs.size)
+        assertFalse("Expected isEnglish=false for Vietnamese sentence containing Pipo", pureViSegs[0].isEnglish)
+
         // Verify intermediate neural playback fires onStart BEFORE onDone with low start latency.
         val doneLatch = CountDownLatch(1)
         val startMsRef = java.util.concurrent.atomic.AtomicLong(-1L)
@@ -361,6 +368,55 @@ class TwoWayVoiceOnDeviceTest {
 
         OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = VoiceInputLanguage.AUTO) }
         Log.i(tag, "ENGLISH_TUTOR AUTO/VN/EN voiceInputLanguage switch OK")
+    }
+
+    @Test
+    fun twoWayVoiceRapidRestartAndLanguageCycleOnDevice() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val ctx = inst.targetContext
+        ensureSttPresetInstalled(ctx, "whisper-tiny-multilingual")
+        inst.uiAutomation.grantRuntimePermission(ctx.packageName, Manifest.permission.RECORD_AUDIO)
+
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                offlineSttEnabled = true,
+                activeSttModelId = "whisper-tiny-multilingual",
+                bargeInEnabled = true,
+                voiceInputLanguage = VoiceInputLanguage.AUTO,
+                chatMode = ChatMode.ENGLISH_TUTOR,
+                language = ResponseLanguage.AUTO,
+            )
+        }
+
+        val errors = mutableListOf<String>()
+        val cb = object : TwoWayVoiceCallbacks {
+            override fun onTranscript(text: String) {}
+            override fun onBargeIn() {}
+            override fun onGentleNudge() {}
+            override fun onIdleGoodbye() {}
+            override fun onError(message: String) {
+                Log.e(tag, "Rapid restart error: $message")
+                errors.add(message)
+            }
+        }
+        try {
+            repeat(3) { round ->
+                assertTrue("start() failed on round $round", TwoWayVoiceController.start(ctx, cb))
+                waitUntil(2_000L) { TwoWayVoiceController.isRunning() && TwoWayVoiceController.phase.value == TwoWayVoicePhase.LISTENING }
+                TwoWayVoiceController.syncPlaybackState(speaking = true, thinking = false)
+                TwoWayVoiceController.forceListenNow()
+                Thread.sleep(250L)
+                assertTrue("Expected running=true on round $round, errors=$errors", TwoWayVoiceController.isRunning())
+                assertEquals("Expected LISTENING on round $round", TwoWayVoicePhase.LISTENING, TwoWayVoiceController.phase.value)
+                TwoWayVoiceController.stop()
+                OfflineVoiceHook.cycleVoiceInputLanguage(ctx)
+            }
+            assertTrue("Expected 0 errors during rapid restart + language cycle, got $errors", errors.isEmpty())
+            Log.i(tag, "Rapid restart x3 + language cycle OK (0 errors)")
+        } finally {
+            TwoWayVoiceController.stop()
+            OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = VoiceInputLanguage.AUTO) }
+        }
     }
 
     @Test

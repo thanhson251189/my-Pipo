@@ -142,7 +142,16 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     /** False until the engine has answered onInit. Lines asked for before that wait (briefly) instead of going silent. */
     @Volatile private var initDone = false
     override val ready: Boolean get() = initDone
-    private class Waiting(val text: String, val mood: Mood, val onStart: () -> Unit, val onDone: () -> Unit) // my-Pipo:
+    private class Waiting(
+        val text: String,
+        val spoken: String,
+        val mood: Mood,
+        val d: Delivery,
+        val onStart: () -> Unit,
+        val onDone: () -> Unit,
+        val forceEnglish: Boolean,
+        val intermediate: Boolean,
+    ) // my-Pipo:
     private var waiting: Waiting? = null
 
     private fun onInit(status: Int) {
@@ -151,7 +160,10 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
             Log.w(TAG, "TTS setup failed: ${e.javaClass.simpleName}")
         } finally {
             initDone = true
-            waiting?.let { w -> waiting = null; speak(w.text, w.mood, w.onStart, w.onDone) } // my-Pipo:
+            waiting?.let { w ->
+                waiting = null
+                speakWithAndroidTts(w.text, w.spoken, w.mood, w.d, w.onStart, w.onDone, w.forceEnglish, w.intermediate)
+            } // my-Pipo:
         }
     }
 
@@ -271,9 +283,12 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     override fun speak(text: String, mood: Mood, onStart: () -> Unit, onDone: () -> Unit) { // my-Pipo:
         val d = deliveryFor(mood, SpeechStyles.style(text))
         val spoken = text.replace("*", "").replace("...", ", ").replace("{N}", "").replace("(", "").replace(")", "").trim()
+        if (spoken.isEmpty()) { main.post(onStart); main.post(onDone); return } // my-Pipo: avoid hanging TTS on empty line
         val segments = com.pipo.robot.ai.offline.OfflineVoiceHook.splitBilingualSpeech(appCtx, spoken) // my-Pipo:
         if (segments.size > 1) { // my-Pipo:
-            speakBilingualSegments(segments, 0, mood, d, generation, onStart, onDone)
+            val started = java.util.concurrent.atomic.AtomicBoolean(false)
+            val fireStartOnce: () -> Unit = { if (started.compareAndSet(false, true)) onStart() }
+            speakBilingualSegments(segments, 0, mood, d, generation, fireStartOnce, onDone)
             return
         }
         if (segments.size == 1 && segments[0].isEnglish) { // my-Pipo:
@@ -310,10 +325,9 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         if (gen != generation || idx >= segments.size) { main.post(onDone); return }
         val seg = segments[idx]
         val isIntermediate = idx < segments.lastIndex
-        val segStart: () -> Unit = if (idx == 0) onStart else ({})
         val next: () -> Unit = { main.post { speakBilingualSegments(segments, idx + 1, mood, d, gen, onStart, onDone) } }
         if (seg.isEnglish) {
-            speakWithAndroidTts(seg.text, seg.text, mood, d, segStart, next, forceEnglish = true, intermediate = isIntermediate)
+            speakWithAndroidTts(seg.text, seg.text, mood, d, onStart, next, forceEnglish = true, intermediate = isIntermediate)
         } else if (com.pipo.robot.ai.offline.OfflineVoiceHook.shouldUseNeuralVietnamese(appCtx, seg.text)) {
             com.pipo.robot.ai.offline.OfflineVoiceHook.synthesizeAndPlayNeural(
                 context = appCtx,
@@ -322,13 +336,13 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
                 moodRate = d.rate,
                 volume = d.volume,
                 isCancelled = { gen != generation },
-                onFallback = { main.post { if (gen == generation) speakWithAndroidTts(seg.text, seg.text, mood, d, segStart, next, intermediate = isIntermediate) else onDone() } },
+                onFallback = { main.post { if (gen == generation) speakWithAndroidTts(seg.text, seg.text, mood, d, onStart, next, intermediate = isIntermediate) else onDone() } },
                 onDone = { next() },
                 intermediate = isIntermediate,
-                onStart = { main.post(segStart) },
+                onStart = { main.post(onStart) },
             )
         } else {
-            speakWithAndroidTts(seg.text, seg.text, mood, d, segStart, next, intermediate = isIntermediate)
+            speakWithAndroidTts(seg.text, seg.text, mood, d, onStart, next, intermediate = isIntermediate)
         }
     }
 
@@ -337,7 +351,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         if (!initDone && t != null) {
             // cold start: TTS is still waking up. Hold the newest line for up to 3 s.
             waiting?.let { main.post(it.onDone) }
-            val w = Waiting(text, mood, onStart, onDone) // my-Pipo:
+            val w = Waiting(text, spoken, mood, d, onStart, onDone, forceEnglish, intermediate) // my-Pipo:
             waiting = w
             main.postDelayed({ if (waiting === w) { waiting = null; onDone() } }, 3000)
             return
@@ -443,6 +457,7 @@ class SystemAudioFocus(ctx: Context) : AudioFocusPort {
  * [SpeechController], which owns its lifecycle and its audio focus.
  */
 class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
+    private val appCtx = ctx.applicationContext // my-Pipo:
     val synth = SoundSynth()
     private val tts: VoiceEngine = AndroidTtsVoice(ctx)
     private val babble: VoiceEngine = BabbleVoice(synth)
@@ -484,7 +499,7 @@ class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
                     else -> Unit
                 }
                 // a TTS engine that is still (re)connecting holds the line itself, so don't drop to beeps
-                if (mode == VoiceMode.SPOKEN && (tts.available || !tts.ready)) tts.speak(text, mood, onStart, done) // my-Pipo:
+                if (mode == VoiceMode.SPOKEN && (tts.available || !tts.ready || com.pipo.robot.ai.offline.OfflineVoiceHook.shouldUseNeuralVietnamese(appCtx, text))) tts.speak(text, mood, onStart, done) // my-Pipo:
                 else babble.speak(text, mood, onStart, done) // my-Pipo:
             },
             onDone = { lastSpokeAt = System.currentTimeMillis(); onDone() },
@@ -515,12 +530,19 @@ class SpeechInput(private val ctx: Context) {
      * Listens for one utterance. Tolerates a natural pause mid-sentence; a "busy"/client hiccup
      * (common right after the previous session) retries once instead of failing.
      */
-    fun start(onPartial: (String) -> Unit, onLevel: (Float) -> Unit, onResult: (String?) -> Unit, retry: Boolean = true) {
+    fun start(
+        onPartial: (String) -> Unit,
+        onLevel: (Float) -> Unit,
+        onResult: (String?) -> Unit,
+        retry: Boolean = true,
+        preferOffline: Boolean = true, // my-Pipo: fall back cleanly if offline pack is missing
+    ) {
         stop()
+        val startedAt = android.os.SystemClock.elapsedRealtime() // my-Pipo:
         val svc = debugService()
         val r = (svc?.let { runCatching { SpeechRecognizer.createSpeechRecognizer(ctx, it) }.getOrNull() })
             ?: SpeechRecognizer.createSpeechRecognizer(ctx)
-        if (BuildConfig.DEBUG) Log.d(TAG, "recogniser=${svc?.packageName ?: "default"}")
+        if (BuildConfig.DEBUG) Log.d(TAG, "recogniser=${svc?.packageName ?: "default"} preferOffline=$preferOffline")
         rec = r
         lastPartial = ""
         val my = ++session
@@ -546,13 +568,22 @@ class SpeechInput(private val ctx: Context) {
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 if (my != session) return
-                Log.w(TAG, "recogniser error $error")
-                if (retry && !delivered && lastPartial.isBlank() && (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT)) {
-                    delivered = true
-                    main.postDelayed({ if (my == session) start(onPartial, onLevel, onResult, retry = false) }, 350)
-                    return
+                val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt // my-Pipo:
+                Log.w(TAG, "recogniser error $error (preferOffline=$preferOffline, retry=$retry, elapsed=${elapsed}ms)")
+                when (com.pipo.robot.ai.offline.OfflineVoiceHook.decideSpeechRetry(error, preferOffline, retry, elapsed, lastPartial.isNotBlank())) { // my-Pipo:
+                    com.pipo.robot.ai.offline.SpeechRetryAction.RETRY_OFFLINE -> {
+                        delivered = true
+                        main.postDelayed({ if (my == session) start(onPartial, onLevel, onResult, retry = false, preferOffline = preferOffline) }, 350)
+                        return
+                    }
+                    com.pipo.robot.ai.offline.SpeechRetryAction.RETRY_ONLINE -> {
+                        delivered = true
+                        if (rec === r) { rec = null; runCatching { r.destroy() } }
+                        main.postDelayed({ if (my == session) start(onPartial, onLevel, onResult, retry = false, preferOffline = false) }, 150)
+                        return
+                    }
+                    com.pipo.robot.ai.offline.SpeechRetryAction.NONE -> deliver(null)
                 }
-                deliver(null)
             }
             override fun onResults(results: Bundle?) {
                 if (my != session) return
@@ -568,10 +599,12 @@ class SpeechInput(private val ctx: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            // On-device recognition. The online half can come back empty when the network path to
-            // Google's speech servers is filtered (e.g. an ad-blocking Private DNS), and then even a
-            // clear "hello" ends as "no speech". Offline also keeps your voice on the phone.
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            if (preferOffline) { // my-Pipo: only prefer offline on the first attempt
+                // On-device recognition. The online half can come back empty when the network path to
+                // Google's speech servers is filtered (e.g. an ad-blocking Private DNS), and then even a
+                // clear "hello" ends as "no speech". Offline also keeps your voice on the phone.
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
             // people pause mid-sentence, especially when talking to a little robot
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)

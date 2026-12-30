@@ -75,12 +75,12 @@ fun TwoWayVoiceBar(
     val statusText = when {
         !offlineActive && vm.heard.isNotBlank() -> vm.heard
         isVietnamese -> when (effectivePhase) {
-            TwoWayVoicePhase.LISTENING -> "Pipo đang nghe bé nói…"
-            TwoWayVoicePhase.HEARING -> "Pipo đang nghe rõ lắm…"
+            TwoWayVoicePhase.LISTENING -> "Đang nghe bé nói…"
+            TwoWayVoicePhase.HEARING -> "Nghe rõ lắm nè…"
             TwoWayVoicePhase.TRANSCRIBING -> "Đang nghe hiểu…"
             TwoWayVoicePhase.THINKING -> "Pipo đang nghĩ…"
             TwoWayVoicePhase.SPEAKING -> "Pipo đang nói…"
-            TwoWayVoicePhase.IDLE -> "Pipo sẵn sàng nghe…"
+            TwoWayVoicePhase.IDLE -> "Sẵn sàng nghe…"
         }
         else -> when (effectivePhase) {
             TwoWayVoicePhase.LISTENING -> "Pipo is listening…"
@@ -136,7 +136,8 @@ fun TwoWayVoiceBar(
                 color = PipoPalette.text,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 2,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Text(
                 modeHint,

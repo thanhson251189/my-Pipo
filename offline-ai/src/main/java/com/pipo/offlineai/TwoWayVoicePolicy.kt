@@ -153,3 +153,88 @@ internal fun computeRms(samples: FloatArray): Float {
     }
     return sqrt(sum / samples.size).toFloat().coerceIn(0f, 1f)
 }
+
+/**
+ * Prevents the 60 Hz UI sync loop from clobbering async state transitions triggered on the
+ * audio capture thread (barge-in, transcript handoff, or gentle nudge) before Main processes them.
+ */
+class TwoWaySyncGuard(private val holdMs: Long = 800L) {
+    private var bargeInHoldUntilMs = 0L
+    private var turnHoldUntilMs = 0L
+    private var holdThinking = false
+    private var holdSpeaking = false
+
+    var speaking = false
+        private set
+    var thinking = false
+        private set
+
+    fun onBargeIn(nowMs: Long) {
+        speaking = false
+        thinking = false
+        bargeInHoldUntilMs = nowMs + holdMs
+        holdThinking = false
+        holdSpeaking = false
+        turnHoldUntilMs = 0L
+    }
+
+    fun onTranscript(nowMs: Long) {
+        thinking = true
+        holdThinking = true
+        holdSpeaking = false
+        turnHoldUntilMs = nowMs + holdMs
+        bargeInHoldUntilMs = 0L
+    }
+
+    fun onGentleNudge(nowMs: Long) {
+        speaking = true
+        holdSpeaking = true
+        holdThinking = false
+        turnHoldUntilMs = nowMs + holdMs
+        bargeInHoldUntilMs = 0L
+    }
+
+    fun reconcile(nowMs: Long, incomingSpeaking: Boolean, incomingThinking: Boolean): Pair<Boolean, Boolean> {
+        if (bargeInHoldUntilMs > 0L) {
+            if (!incomingSpeaking || nowMs >= bargeInHoldUntilMs) {
+                bargeInHoldUntilMs = 0L
+            } else {
+                speaking = false
+                thinking = false
+                return speaking to thinking
+            }
+        }
+        if (holdThinking) {
+            if (incomingThinking || incomingSpeaking || nowMs >= turnHoldUntilMs) {
+                holdThinking = false
+                turnHoldUntilMs = 0L
+            } else {
+                thinking = true
+                speaking = false
+                return speaking to thinking
+            }
+        }
+        if (holdSpeaking) {
+            if (incomingSpeaking || nowMs >= turnHoldUntilMs) {
+                holdSpeaking = false
+                turnHoldUntilMs = 0L
+            } else {
+                speaking = true
+                thinking = false
+                return speaking to thinking
+            }
+        }
+        speaking = incomingSpeaking
+        thinking = incomingThinking
+        return speaking to thinking
+    }
+
+    fun reset() {
+        bargeInHoldUntilMs = 0L
+        turnHoldUntilMs = 0L
+        holdThinking = false
+        holdSpeaking = false
+        speaking = false
+        thinking = false
+    }
+}

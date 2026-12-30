@@ -64,4 +64,19 @@ class SentenceStreamSplitterTest {
             emitted,
         )
     }
+
+    @Test
+    fun flushAlignsAfterWhitespaceNormalizationAndQuoteTrim() {
+        val splitter = SentenceStreamSplitter()
+        val first = splitter.push("Chào bé!\n\nHôm nay trời rất đẹp.")
+        assertEquals(listOf("Chào bé!"), first)
+        val tail = splitter.flush("Chào bé! Hôm nay trời rất đẹp.")
+        assertEquals(listOf("Hôm nay trời rất đẹp."), tail)
+
+        val quoteSplitter = SentenceStreamSplitter()
+        val quoteFirst = quoteSplitter.push("\"Chào bé!\"   Hôm nay trời đẹp.")
+        assertEquals(listOf("\"Chào bé!\""), quoteFirst)
+        val quoteTail = quoteSplitter.flush("Chào bé!\" Hôm nay trời đẹp.")
+        assertEquals(listOf("Hôm nay trời đẹp."), quoteTail)
+    }
 }

@@ -406,7 +406,11 @@ fun HomeScreen(vm: HomeViewModel, consumeLaunch: () -> LaunchInfo?, onNavigate: 
         }
 
         // ---------------- bottom: chat field or the three little buttons
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(16.dp)) {
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .then(if (webHud && (vm.voiceConvoActive || vm.listening)) Modifier.background(PipoPalette.night) else Modifier) // my-Pipo: cover 3D composer while voice bar is active
+                .windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(16.dp),
+        ) {
             when {
                 vm.voiceConvoActive || vm.listening -> com.pipo.robot.ai.offline.TwoWayVoiceBar(vm = vm, onInterrupt = { vm.interruptAndListen() }, onStop = { vm.stopListening() }, onCycleMicLang = { vm.cycleVoiceInputLanguage() }) // my-Pipo:
                 webHud -> Unit   // the WebView stage has the composer and quick actions
