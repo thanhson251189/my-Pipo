@@ -315,6 +315,106 @@ class TwoWayVoiceOnDeviceTest {
         assertEquals("Expected single VI chunk for sentence containing Pipo, got $pureViSegs", 1, pureViSegs.size)
         assertFalse("Expected isEnglish=false for Vietnamese sentence containing Pipo", pureViSegs[0].isEnglish)
 
+        // Verify seamless bilingual stitching: Piper VI (no forced period) + matched Android EN -> single 24 kHz stream.
+        val viRawSeg = OfflineVoiceHook.synthesizeNeuralSegment(
+            context = ctx,
+            text = viSeg.text,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            intermediate = true,
+        )
+        assertNotNull("Expected raw Vietnamese segment for stitching", viRawSeg)
+        val enTuned = VietnameseVoiceTuning.tuneBilingualEnglish(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            isMaleVoice = false,
+        )
+        val (enMatchedPcm, enMatchedSr) = synthesizeEnglishWav(ctx, enSeg.text, enTuned.pitch, enTuned.rate, preferMale = false)
+        val enRawSeg = com.pipo.offlineai.RawSpeechSegment(
+            pcm16 = enMatchedPcm,
+            sampleRate = enMatchedSr,
+            playbackShift = enTuned.playbackShift,
+            isEnglish = true,
+        )
+        val stitched = com.pipo.offlineai.BilingualAudioStitcher.stitch(listOf(viRawSeg!!, enRawSeg))
+        assertEquals(com.pipo.offlineai.BilingualAudioStitcher.OUTPUT_SAMPLE_RATE, stitched.sampleRate)
+        val viTrimmedRms = com.pipo.offlineai.BilingualAudioStitcher.computePcmRms(
+            com.pipo.offlineai.BilingualAudioStitcher.trimSilence(
+                com.pipo.offlineai.BilingualAudioStitcher.resampleLinear(
+                    viRawSeg.pcm16,
+                    (viRawSeg.sampleRate * viRawSeg.playbackShift).toInt(),
+                    24_000,
+                ),
+                24_000, 25, 20,
+            ),
+        )
+        val enBeforeRms = com.pipo.offlineai.BilingualAudioStitcher.computePcmRms(
+            com.pipo.offlineai.BilingualAudioStitcher.trimSilence(
+                com.pipo.offlineai.BilingualAudioStitcher.resampleLinear(
+                    enRawSeg.pcm16,
+                    (enRawSeg.sampleRate * enRawSeg.playbackShift).toInt(),
+                    24_000,
+                ),
+                24_000, 15, 55,
+            ),
+        )
+        val enAfterRms = com.pipo.offlineai.BilingualAudioStitcher.computePcmRms(
+            com.pipo.offlineai.BilingualAudioStitcher.scaleToTargetRms(
+                com.pipo.offlineai.BilingualAudioStitcher.trimSilence(
+                    com.pipo.offlineai.BilingualAudioStitcher.resampleLinear(
+                        enRawSeg.pcm16,
+                        (enRawSeg.sampleRate * enRawSeg.playbackShift).toInt(),
+                        24_000,
+                    ),
+                    24_000, 15, 55,
+                ),
+                viTrimmedRms.coerceIn(0.06f, 0.24f),
+            ),
+        )
+        val rmsDiffRatio = kotlin.math.abs(enAfterRms - viTrimmedRms) / viTrimmedRms.coerceAtLeast(0.01f)
+        val stitchedDurationMs = stitched.pcm16.size * 1000L / stitched.sampleRate
+        Log.i(
+            tag,
+            "Stitched VI+EN: sr=${stitched.sampleRate} dur=${stitchedDurationMs}ms | enPitch=${enTuned.pitch} enShift=${enTuned.playbackShift} | " +
+                "viRms=${"%.3f".format(viTrimmedRms)} enRmsBefore=${"%.3f".format(enBeforeRms)} enRmsAfter=${"%.3f".format(enAfterRms)} diff=${"%.1f".format(rmsDiffRatio * 100)}%",
+        )
+        assertTrue("Expected balanced RMS diff < 25%, got ${"%.1f".format(rmsDiffRatio * 100)}%", rmsDiffRatio < 0.25f)
+        assertTrue("Expected compact stitched duration < 4500ms, got ${stitchedDurationMs}ms", stitchedDurationMs < 4_500L)
+
+        val stitchDone = CountDownLatch(1)
+        val stitchStartRef = java.util.concurrent.atomic.AtomicLong(-1L)
+        val stitchDoneRef = java.util.concurrent.atomic.AtomicLong(-1L)
+        val sT0 = SystemClock.elapsedRealtime()
+        OfflineVoiceHook.playStitchedPcm(
+            speech = stitched,
+            volume = 0.05f,
+            isCancelled = { false },
+            onStart = { stitchStartRef.compareAndSet(-1L, SystemClock.elapsedRealtime() - sT0) },
+            onDone = {
+                stitchDoneRef.set(SystemClock.elapsedRealtime() - sT0)
+                stitchDone.countDown()
+            },
+        )
+        assertTrue("Stitched playback timed out", stitchDone.await(10, TimeUnit.SECONDS))
+        Log.i(tag, "Stitched playback sync: onStart=${stitchStartRef.get()} ms | onDone=${stitchDoneRef.get()} ms")
+        assertTrue("Expected stitched onStart >= 0", stitchStartRef.get() >= 0L)
+        assertTrue("Expected stitched onStart < onDone", stitchStartRef.get() < stitchDoneRef.get())
+
+        // Verify Piper synthesis succeeds across full slider extremes (0.5x and 3.0x).
+        val slowTuned = VietnameseVoiceTuning.tuneNeuralVietnamese(VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, paceMultiplier = 0.5f)
+        val fastTuned = VietnameseVoiceTuning.tuneNeuralVietnamese(VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, paceMultiplier = 3.0f)
+        val slowAudio = SherpaVietnameseTtsEngine.synthesize(ctx, "Xin chào Pipo!", slowTuned.synthesisSpeed, speakerId = 1, trailingSilence = false)
+        val fastAudio = SherpaVietnameseTtsEngine.synthesize(ctx, "Xin chào Pipo!", fastTuned.synthesisSpeed, speakerId = 1, trailingSilence = false)
+        assertTrue("Piper 0.5x synth failed: ${slowAudio.exceptionOrNull()}", slowAudio.isSuccess)
+        assertTrue("Piper 3.0x synth failed: ${fastAudio.exceptionOrNull()}", fastAudio.isSuccess)
+        val slowLen = slowAudio.getOrThrow().pcm16.size
+        val fastLen = fastAudio.getOrThrow().pcm16.size
+        Log.i(tag, "Piper speed range OK: 0.5x speed=${slowTuned.synthesisSpeed} len=$slowLen | 3.0x speed=${fastTuned.synthesisSpeed} len=$fastLen ratio=${"%.2f".format(slowLen.toFloat() / fastLen)}")
+        assertTrue("Expected 0.5x audio ($slowLen) noticeably longer than 3.0x ($fastLen)", slowLen > fastLen * 2)
+
         // Verify intermediate neural playback fires onStart BEFORE onDone with low start latency.
         val doneLatch = CountDownLatch(1)
         val startMsRef = java.util.concurrent.atomic.AtomicLong(-1L)
@@ -601,7 +701,13 @@ class TwoWayVoiceOnDeviceTest {
         return out
     }
 
-    private fun synthesizeEnglishWav(ctx: android.content.Context, text: String): Pair<ShortArray, Int> {
+    private fun synthesizeEnglishWav(
+        ctx: android.content.Context,
+        text: String,
+        pitch: Float = 1.0f,
+        rate: Float = 1.0f,
+        preferMale: Boolean? = null,
+    ): Pair<ShortArray, Int> {
         val initLatch = CountDownLatch(1)
         var initOk = false
         var tts: TextToSpeech? = null
@@ -616,6 +722,15 @@ class TwoWayVoiceOnDeviceTest {
             assertTrue("Android TTS init failed", initOk)
             val engine = tts!!
             engine.language = Locale.US
+            if (preferMale != null) {
+                val voices = runCatching { engine.voices?.toList() }.getOrNull().orEmpty()
+                OfflineVoiceHook.pickEnglishVoice(voices, preferMale = preferMale)?.let {
+                    engine.voice = it
+                    Log.i(tag, "Selected matched EN voice: ${it.name} (preferMale=$preferMale)")
+                }
+            }
+            engine.setPitch(pitch)
+            engine.setSpeechRate(rate)
             val wavFile = File(ctx.cacheDir, "en_roundtrip_${UUID.randomUUID()}.wav")
             try {
                 val doneLatch = CountDownLatch(1)

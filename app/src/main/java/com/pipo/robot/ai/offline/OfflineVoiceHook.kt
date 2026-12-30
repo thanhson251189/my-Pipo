@@ -13,9 +13,11 @@ import com.pipo.offlineai.ChatMode
 import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.OfflineAiSettings
 import com.pipo.offlineai.PcmAudioPlayer
+import com.pipo.offlineai.RawSpeechSegment
 import com.pipo.offlineai.ResponseLanguage
 import com.pipo.offlineai.SherpaOfflineSttEngine
 import com.pipo.offlineai.SherpaVietnameseTtsEngine
+import com.pipo.offlineai.SynthesizedSpeech
 import com.pipo.offlineai.TwoWayVoiceCallbacks
 import com.pipo.offlineai.TwoWayVoiceController
 import com.pipo.offlineai.TwoWayVoicePhase
@@ -76,6 +78,30 @@ object OfflineVoiceHook {
                 ),
             )
             .firstOrNull()
+
+    /** Picks an installed offline English voice matching the active Vietnamese speaker's gender. */
+    internal fun pickEnglishVoice(voices: List<Voice>, preferMale: Boolean): Voice? =
+        voices
+            .filter { it.locale.language == "en" && "notInstalled" !in it.features.orEmpty() }
+            .sortedWith(
+                compareBy(
+                    { it.isNetworkConnectionRequired },
+                    { VietnameseVoiceTuning.isMaleEnglishVoiceName(it.name) != preferMale },
+                    { it.locale.country != "US" },
+                    { -it.quality },
+                ),
+            )
+            .firstOrNull()
+
+    fun isActiveVietnameseSpeakerMale(context: Context): Boolean {
+        val app = context.applicationContext
+        val settings = OfflineAiPrefs.read(app)
+        return if (SherpaVietnameseTtsEngine.isAvailableFor(app)) {
+            VietnameseVoiceCatalog.isSpeakerMale(settings.activeViVoiceId, settings.activeViSpeakerId)
+        } else {
+            settings.viVoiceStyle == VietnameseVoiceStyle.PLAYFUL_BOY
+        }
+    }
 
     internal fun preferredSpeechLocaleTag(settings: OfflineAiSettings): String? = when (settings.voiceInputLanguage) {
         VoiceInputLanguage.VIETNAMESE -> "vi-VN"
@@ -155,9 +181,58 @@ object OfflineVoiceHook {
         moodRate: Float,
         volume: Float,
         forceEnglish: Boolean = false,
+        matchVietnameseTone: Boolean = false,
     ): PreparedSpeech {
+        val app = context.applicationContext
+        val settings = OfflineAiPrefs.read(app)
         val wantVietnamese = !forceEnglish && isVietnameseText(text)
         if (!wantVietnamese) {
+            val useMatchedTone = matchVietnameseTone ||
+                settings.chatMode == ChatMode.ENGLISH_TUTOR ||
+                SherpaVietnameseTtsEngine.isAvailableFor(app)
+            if (useMatchedTone) {
+                val preferMale = isActiveVietnameseSpeakerMale(app)
+                var isMaleVoice = preferMale
+                runCatching {
+                    val voices = runCatching { tts.voices?.toList() }.getOrNull().orEmpty()
+                    val chosen = pickEnglishVoice(voices, preferMale = preferMale)
+                    if (chosen != null) {
+                        if (activeLang != "en" || forceEnglish) {
+                            tts.language = chosen.locale
+                            activeLang = "en"
+                        }
+                        tts.voice = chosen
+                        isMaleVoice = VietnameseVoiceTuning.isMaleEnglishVoiceName(chosen.name)
+                    } else if (activeLang != "en" || forceEnglish) {
+                        tts.language = Locale.US
+                        defaultEnglishVoice?.let {
+                            tts.voice = it
+                            isMaleVoice = VietnameseVoiceTuning.isMaleEnglishVoiceName(it.name)
+                        }
+                        activeLang = "en"
+                    }
+                }.onFailure { e ->
+                    Log.w(TAG, "TTS switch to matched English failed: ${e.javaClass.simpleName}")
+                }
+                val tuned = VietnameseVoiceTuning.tuneBilingualEnglish(
+                    style = settings.viVoiceStyle,
+                    moodPitch = moodPitch,
+                    moodRate = moodRate,
+                    volume = volume,
+                    isMaleVoice = isMaleVoice,
+                    paceMultiplier = settings.speechRate,
+                )
+                runCatching {
+                    tts.setPitch(tuned.pitch)
+                    tts.setSpeechRate(tuned.rate)
+                }
+                return PreparedSpeech(
+                    isVietnamese = false,
+                    playbackShift = tuned.playbackShift,
+                    directPitch = tuned.pitch,
+                    directRate = tuned.rate,
+                )
+            }
             runCatching {
                 if (activeLang != "en" || forceEnglish) {
                     tts.language = Locale.US
@@ -175,7 +250,6 @@ object OfflineVoiceHook {
             )
         }
 
-        val settings = OfflineAiPrefs.read(context.applicationContext)
         val preferMale = settings.viVoiceStyle == VietnameseVoiceStyle.PLAYFUL_BOY
         var isMaleVoice = false
         runCatching {
@@ -205,7 +279,7 @@ object OfflineVoiceHook {
             moodRate = moodRate,
             volume = volume,
             isMaleVoice = isMaleVoice,
-            paceMultiplier = settings.viSpeechPace.multiplier,
+            paceMultiplier = settings.speechRate,
         )
         runCatching {
             tts.setPitch(tuned.pitch)
@@ -217,6 +291,107 @@ object OfflineVoiceHook {
             directPitch = tuned.pitch,
             directRate = tuned.rate,
         )
+    }
+
+    /** Synthesizes one Vietnamese segment on the neural executor without opening an AudioTrack yet. */
+    fun synthesizeNeuralSegmentAsync(
+        context: Context,
+        text: String,
+        moodPitch: Float,
+        moodRate: Float,
+        volume: Float,
+        intermediate: Boolean,
+        isCancelled: () -> Boolean,
+        onResult: (RawSpeechSegment?) -> Unit,
+    ) {
+        val app = context.applicationContext
+        val myGen = neuralGeneration
+        neuralExecutor.execute {
+            if (myGen != neuralGeneration || isCancelled()) {
+                onResult(null)
+                return@execute
+            }
+            val seg = synthesizeNeuralSegment(
+                context = app,
+                text = text,
+                moodPitch = moodPitch,
+                moodRate = moodRate,
+                volume = volume,
+                intermediate = intermediate,
+            )
+            onResult(if (myGen == neuralGeneration && !isCancelled()) seg else null)
+        }
+    }
+
+    /** Synthesizes a Vietnamese segment to raw PCM for seamless stitching with English segments. */
+    fun synthesizeNeuralSegment(
+        context: Context,
+        text: String,
+        moodPitch: Float,
+        moodRate: Float,
+        volume: Float,
+        intermediate: Boolean,
+    ): RawSpeechSegment? {
+        val app = context.applicationContext
+        val settings = OfflineAiPrefs.read(app)
+        val isMale = VietnameseVoiceCatalog.isSpeakerMale(settings.activeViVoiceId, settings.activeViSpeakerId)
+        val tuned = VietnameseVoiceTuning.tuneNeuralVietnamese(
+            style = settings.viVoiceStyle,
+            moodPitch = moodPitch,
+            moodRate = moodRate,
+            volume = volume,
+            isMaleVoice = isMale,
+            paceMultiplier = settings.speechRate,
+        )
+        val speech = SherpaVietnameseTtsEngine.synthesize(
+            context = app,
+            text = text,
+            speed = tuned.synthesisSpeed,
+            speakerId = settings.activeViSpeakerId,
+            appendTerminalPunctuation = !intermediate,
+            trailingSilence = false,
+        ).getOrNull() ?: return null
+        return RawSpeechSegment(
+            pcm16 = speech.pcm16,
+            sampleRate = speech.sampleRate,
+            playbackShift = tuned.playbackShift,
+            isEnglish = false,
+        )
+    }
+
+    /** Plays one stitched 24 kHz bilingual PCM buffer over a single AudioTrack. */
+    fun playStitchedPcm(
+        speech: SynthesizedSpeech,
+        volume: Float,
+        isCancelled: () -> Boolean,
+        onStart: () -> Unit,
+        onDone: () -> Unit,
+    ) {
+        val myGen = ++neuralGeneration
+        neuralExecutor.execute {
+            if (myGen != neuralGeneration || isCancelled() || speech.pcm16.isEmpty()) {
+                onDone()
+                return@execute
+            }
+            try {
+                PcmAudioPlayer.playMonoPcm16(
+                    pcm = speech.pcm16,
+                    sampleRate = speech.sampleRate,
+                    volume = volume,
+                    onTrackReady = { track ->
+                        if (track != null) activeTrack = track else if (activeTrack != null) activeTrack = null
+                    },
+                    shouldStop = { myGen != neuralGeneration || isCancelled() },
+                    onPlaybackStart = onStart,
+                )
+            } catch (e: Exception) {
+                if (e !is InterruptedException) {
+                    Log.w(TAG, "Stitched bilingual playback failed: ${e.javaClass.simpleName}")
+                }
+            } finally {
+                onDone()
+            }
+        }
     }
 
     fun synthesizeAndPlayNeural(
@@ -246,7 +421,7 @@ object OfflineVoiceHook {
                 moodRate = moodRate,
                 volume = volume,
                 isMaleVoice = isMale,
-                paceMultiplier = settings.viSpeechPace.multiplier,
+                paceMultiplier = settings.speechRate,
             )
             var session: PcmAudioPlayer.StreamingPcmSession? = null
             var startedPlaying = false
@@ -311,6 +486,9 @@ object OfflineVoiceHook {
 
     fun watchdogMs(text: String, paceMs: Long): Long =
         VietnameseVoiceTuning.watchdogMsFor(text.length, paceMs)
+
+    fun watchdogMs(context: Context, text: String, paceMs: Long): Long =
+        VietnameseVoiceTuning.watchdogMsFor(text.length, paceMs, OfflineAiPrefs.read(context.applicationContext).speechRate)
 
     val twoWayPhase: StateFlow<TwoWayVoicePhase> get() = TwoWayVoiceController.phase
     val twoWayMicLevel: StateFlow<Float> get() = TwoWayVoiceController.micLevel

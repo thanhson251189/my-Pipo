@@ -142,6 +142,7 @@ object PcmAudioPlayer {
         volume: Float,
         onTrackReady: (AudioTrack?) -> Unit,
         shouldStop: () -> Boolean,
+        onPlaybackStart: () -> Unit = {},
     ) {
         if (pcm.isEmpty() || sampleRate <= 0 || shouldStop()) return
         val sr = sampleRate.coerceAtLeast(8_000)
@@ -172,6 +173,7 @@ object PcmAudioPlayer {
         try {
             track.setVolume(volume.coerceIn(0f, 1f))
             track.play()
+            if (!shouldStop()) runCatching { onPlaybackStart() }
             if (!writeAll(track, pcm, shouldStop)) return
 
             val silenceSamples = (sr * SILENCE_FLUSH_MS) / 1000

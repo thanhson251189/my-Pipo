@@ -18,6 +18,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
+import kotlin.math.abs
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -166,27 +170,74 @@ fun VietnameseVoiceSettingsSection(
         }
 
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("Tốc độ đọc", color = textColor, fontWeight = FontWeight.Medium)
             InfoBadge(
                 title = "Tốc độ đọc",
-                body = "Chậm rãi: rõ chữ, nhẹ nhàng, dễ nghe với trẻ nhỏ. Vừa phải: tốc độ tự nhiên mặc định đã chỉnh chậm hơn bản cũ. Nhanh nhẹn: hoạt bát hơn khi trả lời câu dài.",
+                body = "Kéo thanh trượt từ 0.5x (rất chậm, rõ chữ cho bé) đến 3.0x (rất nhanh), từng nấc 0.1. Mặc định là 1.0x. Áp dụng cho cả giọng Việt và câu song ngữ Anh–Việt.",
                 tint = mutedColor,
                 onShow = { t, b -> infoDialog = t to b },
             )
+            Spacer(Modifier.weight(1f))
+            if (abs(settings.speechRate - DEFAULT_SPEECH_RATE) > 0.01f) {
+                Text(
+                    "Đặt lại",
+                    color = mutedColor,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { OfflineAiPrefs.update(ctx) { it.copy(speechRate = DEFAULT_SPEECH_RATE) } }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                String.format(Locale.US, "%.1fx", settings.speechRate),
+                color = accentColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(start = 4.dp),
+            )
         }
-        Spacer(Modifier.height(6.dp))
-        SegmentedChoice(
-            options = VietnameseSpeechPace.entries,
-            selected = settings.viSpeechPace,
-            label = { it.label },
-            bgColor = cardHighlightColor,
-            accentColor = accentColor,
-            textColor = textColor,
-            onPick = { pace ->
-                OfflineAiPrefs.update(ctx) { it.copy(viSpeechPace = pace) }
+        Slider(
+            value = settings.speechRate,
+            onValueChange = { raw ->
+                val snapped = snapSpeechRate(raw)
+                if (abs(snapped - settings.speechRate) > 0.01f) {
+                    OfflineAiPrefs.update(ctx) { it.copy(speechRate = snapped) }
+                }
             },
+            valueRange = MIN_SPEECH_RATE..MAX_SPEECH_RATE,
+            steps = 24,
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = cardHighlightColor,
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
+            modifier = Modifier.fillMaxWidth(),
         )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f).forEach { mark ->
+                val active = abs(settings.speechRate - mark) < 0.01f
+                Text(
+                    String.format(Locale.US, "%.1fx", mark),
+                    color = if (active) accentColor else mutedColor,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { OfflineAiPrefs.update(ctx) { it.copy(speechRate = mark) } }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
 
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

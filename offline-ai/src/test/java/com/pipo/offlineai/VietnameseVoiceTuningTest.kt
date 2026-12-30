@@ -144,4 +144,84 @@ class VietnameseVoiceTuningTest {
         assertTrue("Expected medium watchdog >= 40000, got $mediumMs", mediumMs >= 40_000L)
         assertTrue("Expected capped watchdog <= 77000, got $hugeMs", hugeMs <= 77_000L)
     }
+
+    @Test
+    fun normalizeWithoutTerminalPunctuationAvoidsMidSentenceDrop() {
+        assertEquals(
+            "Quả cam trong tiếng Anh là",
+            VietnameseVoiceTuning.normalizeVietnameseForTts("Quả cam trong tiếng Anh là", appendTerminalPunctuation = false),
+        )
+        assertEquals(
+            "Quả cam trong tiếng Anh là.",
+            VietnameseVoiceTuning.normalizeVietnameseForTts("Quả cam trong tiếng Anh là", appendTerminalPunctuation = true),
+        )
+    }
+
+    @Test
+    fun bilingualEnglishTuningMatchesVietnameseVoiceStyleAndGender() {
+        val femaleCute = VietnameseVoiceTuning.tuneBilingualEnglish(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            isMaleVoice = false,
+        )
+        assertTrue("Expected female shift < 1.18, got ${femaleCute.playbackShift}", femaleCute.playbackShift < 1.18f)
+        assertTrue("Expected female pitch < 1.18, got ${femaleCute.pitch}", femaleCute.pitch < 1.18f)
+
+        val maleCute = VietnameseVoiceTuning.tuneBilingualEnglish(
+            style = VietnameseVoiceStyle.CUTE_ROBOT,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            isMaleVoice = true,
+        )
+        assertTrue(maleCute.playbackShift > femaleCute.playbackShift)
+        assertTrue(maleCute.pitch > femaleCute.pitch)
+
+        val natural = VietnameseVoiceTuning.tuneBilingualEnglish(
+            style = VietnameseVoiceStyle.NATURAL,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 1f,
+            isMaleVoice = false,
+        )
+        assertEquals(1.0f, natural.playbackShift, 0.001f)
+
+        assertTrue(VietnameseVoiceTuning.isMaleEnglishVoiceName("en-us-x-iom-local"))
+        assertTrue(VietnameseVoiceTuning.isMaleEnglishVoiceName("en-us-male-network"))
+        assertFalse(VietnameseVoiceTuning.isMaleEnglishVoiceName("en-us-x-sfg-female-local"))
+    }
+
+    @Test
+    fun snapSpeechRateClampsAndRoundsToTenthSteps() {
+        assertEquals(0.5f, snapSpeechRate(0.1f), 0.001f)
+        assertEquals(0.5f, snapSpeechRate(0.5f), 0.001f)
+        assertEquals(1.2f, snapSpeechRate(1.24f), 0.001f)
+        assertEquals(1.3f, snapSpeechRate(1.26f), 0.001f)
+        assertEquals(3.0f, snapSpeechRate(2.99f), 0.001f)
+        assertEquals(3.0f, snapSpeechRate(4.5f), 0.001f)
+    }
+
+    @Test
+    fun speechRateRangeZeroPointFiveToThreeScalesMonotonicallyAndExtendsWatchdog() {
+        val rates = listOf(0.5f, 1.0f, 2.0f, 3.0f)
+        val neuralSpeeds = rates.map {
+            VietnameseVoiceTuning.tuneNeuralVietnamese(VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, paceMultiplier = it).synthesisSpeed
+        }
+        val androidRates = rates.map {
+            VietnameseVoiceTuning.tuneAndroidVietnamese(VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, isMaleVoice = false, paceMultiplier = it).rate
+        }
+        val bilingualEnRates = rates.map {
+            VietnameseVoiceTuning.tuneBilingualEnglish(VietnameseVoiceStyle.CUTE_ROBOT, 1.75f, 1.05f, 1f, isMaleVoice = false, paceMultiplier = it).rate
+        }
+        for (i in 0 until rates.lastIndex) {
+            assertTrue("Expected neural speed increase: $neuralSpeeds", neuralSpeeds[i] < neuralSpeeds[i + 1])
+            assertTrue("Expected android rate increase: $androidRates", androidRates[i] < androidRates[i + 1])
+            assertTrue("Expected bilingual EN rate increase: $bilingualEnRates", bilingualEnRates[i] < bilingualEnRates[i + 1])
+        }
+        val wdSlow = VietnameseVoiceTuning.watchdogMsFor(textLength = 60, paceMs = 4_000L, speechRate = 0.5f)
+        val wdNormal = VietnameseVoiceTuning.watchdogMsFor(textLength = 60, paceMs = 4_000L, speechRate = 1.0f)
+        assertTrue("Expected slow watchdog ($wdSlow) > normal ($wdNormal)", wdSlow > wdNormal)
+    }
 }

@@ -67,7 +67,7 @@ object VietnameseVoicePreviewPlayer {
                     moodRate = 1.05f,
                     volume = 1f,
                     isMaleVoice = isMale,
-                    paceMultiplier = settings.viSpeechPace.multiplier,
+                    paceMultiplier = settings.speechRate,
                 )
                 var session: PcmAudioPlayer.StreamingPcmSession? = null
                 val result = SherpaVietnameseTtsEngine.synthesizeStreaming(
@@ -167,7 +167,7 @@ object VietnameseVoicePreviewPlayer {
                     moodRate = 1.05f,
                     volume = 1f,
                     isMaleVoice = isMale,
-                    paceMultiplier = settings.viSpeechPace.multiplier,
+                    paceMultiplier = settings.speechRate,
                 )
                 val spoken = VietnameseVoiceTuning.normalizeVietnameseForTts(SAMPLE_TEXT)
                 tts.setAudioAttributes(

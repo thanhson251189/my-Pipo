@@ -132,7 +132,9 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     }
     /** Lines rendered to a file, waiting to be played shifted: utterance id → (file, volume, shift). */
     private class RenderedLine(val file: File, val volume: Float, val shift: Float, val intermediate: Boolean, val onStart: () -> Unit) // my-Pipo:
+    private class StitchedTarget(val file: File, val shift: Float, val onResult: (File?, Float) -> Unit) // my-Pipo:
     private val rendered = ConcurrentHashMap<String, RenderedLine>() // my-Pipo:
+    private val stitchedTargets = ConcurrentHashMap<String, StitchedTarget>() // my-Pipo:
     private val directStartCallbacks = ConcurrentHashMap<String, () -> Unit>() // my-Pipo:
     private val player = Executors.newSingleThreadExecutor()
     /** Bumped by [stop] so a playing line cuts off. */
@@ -187,6 +189,8 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
             }
             override fun onDone(utteranceId: String?) {
                 utteranceId?.let { directStartCallbacks.remove(it) } // my-Pipo:
+                val st = utteranceId?.let { stitchedTargets.remove(it) } // my-Pipo:
+                if (st != null) { st.onResult(st.file, st.shift); return } // my-Pipo:
                 val r = utteranceId?.let { rendered.remove(it) }
                 if (r != null) play(utteranceId, r.file, r.volume, r.shift, r.intermediate, r.onStart) else finish(utteranceId) // my-Pipo:
             }
@@ -198,6 +202,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
 
     private fun failed(id: String?) {
         id?.let { directStartCallbacks.remove(it) } // my-Pipo:
+        id?.let { stitchedTargets.remove(it) }?.let { st -> st.file.delete(); st.onResult(null, 1f); return } // my-Pipo:
         id?.let { rendered.remove(it)?.file?.delete() } // my-Pipo:
         finish(id)
     }
@@ -288,7 +293,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         if (segments.size > 1) { // my-Pipo:
             val started = java.util.concurrent.atomic.AtomicBoolean(false)
             val fireStartOnce: () -> Unit = { if (started.compareAndSet(false, true)) onStart() }
-            speakBilingualSegments(segments, 0, mood, d, generation, fireStartOnce, onDone)
+            speakBilingualStitched(segments, mood, d, generation, fireStartOnce, onDone)
             return
         }
         if (segments.size == 1 && segments[0].isEnglish) { // my-Pipo:
@@ -311,6 +316,140 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
             return
         }
         speakWithAndroidTts(text, spoken, mood, d, onStart, onDone)
+    }
+
+    private fun speakBilingualStitched( // my-Pipo:
+        segments: List<com.pipo.offlineai.BilingualSpeechChunk>,
+        mood: Mood,
+        d: Delivery,
+        gen: Int,
+        onStart: () -> Unit,
+        onDone: () -> Unit,
+    ) {
+        if (!initDone || !available || tts == null || player.isShutdown) {
+            speakBilingualSegments(segments, 0, mood, d, gen, onStart, onDone)
+            return
+        }
+        val results = arrayOfNulls<com.pipo.offlineai.RawSpeechSegment>(segments.size)
+        val remaining = java.util.concurrent.atomic.AtomicInteger(segments.size)
+        val failedAny = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val ttsQueue = ArrayDeque<Pair<Int, com.pipo.offlineai.BilingualSpeechChunk>>()
+
+        fun maybeComplete() {
+            if (remaining.decrementAndGet() > 0) return
+            if (!finished.compareAndSet(false, true)) return
+            main.post {
+                if (gen != generation) { onDone(); return@post }
+                val ordered = results.filterNotNull()
+                if (failedAny.get() || ordered.size != segments.size) {
+                    speakBilingualSegments(segments, 0, mood, d, gen, onStart, onDone)
+                    return@post
+                }
+                player.execute {
+                    if (gen != generation) { main.post(onDone); return@execute }
+                    val stitched = com.pipo.offlineai.BilingualAudioStitcher.stitch(ordered)
+                    if (stitched.pcm16.isEmpty()) {
+                        main.post {
+                            if (gen == generation) speakBilingualSegments(segments, 0, mood, d, gen, onStart, onDone)
+                            else onDone()
+                        }
+                        return@execute
+                    }
+                    com.pipo.robot.ai.offline.OfflineVoiceHook.playStitchedPcm(
+                        speech = stitched,
+                        volume = d.volume,
+                        isCancelled = { gen != generation },
+                        onStart = { main.post(onStart) },
+                        onDone = { main.post(onDone) },
+                    )
+                }
+            }
+        }
+
+        fun drainTtsQueue() {
+            if (gen != generation || finished.get()) return
+            val next = ttsQueue.removeFirstOrNull() ?: return
+            val (idx, seg) = next
+            val t = tts
+            if (t == null || !available) {
+                failedAny.set(true)
+                maybeComplete()
+                drainTtsQueue()
+                return
+            }
+            val id = UUID.randomUUID().toString()
+            val file = File(cacheDir, "pipo_bi_$id.wav")
+            val prepared = com.pipo.robot.ai.offline.OfflineVoiceHook.prepareVoiceFor(
+                appCtx, t, seg.text, defaultEnglishVoice, d.pitch, d.rate, d.volume,
+                forceEnglish = seg.isEnglish, matchVietnameseTone = true,
+            )
+            stitchedTargets[id] = StitchedTarget(file, prepared.playbackShift) { outFile, shift ->
+                if (outFile == null || gen != generation || player.isShutdown) {
+                    outFile?.delete()
+                    failedAny.set(true)
+                    maybeComplete()
+                    main.post { drainTtsQueue() }
+                    return@StitchedTarget
+                }
+                player.execute {
+                    val segRaw = try {
+                        val pcm = parseWav(outFile.readBytes())
+                        if (pcm == null || pcm.data.isEmpty()) null
+                        else {
+                            val mono = if (pcm.channels == 2) {
+                                ShortArray(pcm.data.size / 2) { i ->
+                                    ((pcm.data[i * 2].toInt() + pcm.data[i * 2 + 1].toInt()) / 2).toShort()
+                                }
+                            } else pcm.data
+                            com.pipo.offlineai.RawSpeechSegment(mono, pcm.rate, shift, isEnglish = seg.isEnglish)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        outFile.delete()
+                    }
+                    if (segRaw == null) failedAny.set(true) else results[idx] = segRaw
+                    maybeComplete()
+                }
+                main.post { drainTtsQueue() }
+            }
+            val res = runCatching { t.synthesizeToFile(seg.text, Bundle(), file, id) }.getOrDefault(TextToSpeech.ERROR)
+            if (res != TextToSpeech.SUCCESS) {
+                stitchedTargets.remove(id)
+                file.delete()
+                failedAny.set(true)
+                maybeComplete()
+                drainTtsQueue()
+            }
+        }
+
+        main.postDelayed({
+            if (finished.compareAndSet(false, true) && gen == generation) {
+                speakBilingualSegments(segments, 0, mood, d, gen, onStart, onDone)
+            }
+        }, 8_000L)
+
+        for ((idx, seg) in segments.withIndex()) {
+            if (!seg.isEnglish && com.pipo.robot.ai.offline.OfflineVoiceHook.shouldUseNeuralVietnamese(appCtx, seg.text)) {
+                com.pipo.robot.ai.offline.OfflineVoiceHook.synthesizeNeuralSegmentAsync(
+                    context = appCtx,
+                    text = seg.text,
+                    moodPitch = d.pitch,
+                    moodRate = d.rate,
+                    volume = d.volume,
+                    intermediate = idx < segments.lastIndex,
+                    isCancelled = { gen != generation || finished.get() },
+                ) { raw ->
+                    if (raw == null) failedAny.set(true) else results[idx] = raw
+                    maybeComplete()
+                }
+            } else {
+                ttsQueue.addLast(idx to seg)
+            }
+        }
+        // Queue Android TTS segments strictly one after another so voice/pitch never overwrite each other.
+        drainTtsQueue()
     }
 
     private fun speakBilingualSegments( // my-Pipo:
@@ -391,6 +530,8 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         waiting?.let { w -> waiting = null; main.post(w.onDone) }
         tts?.stop()
         directStartCallbacks.clear() // my-Pipo:
+        val pendingStitched = stitchedTargets.values.toList(); stitchedTargets.clear() // my-Pipo:
+        pendingStitched.forEach { it.file.delete(); it.onResult(null, 1f) } // my-Pipo:
         rendered.values.forEach { it.file.delete() }; rendered.clear() // my-Pipo:
         val pending = callbacks.values.toList(); callbacks.clear()
         pending.forEach { main.post(it) }
@@ -490,7 +631,7 @@ class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
             audible = audible,
             silentMs = if (mode == VoiceMode.SILENT) 0L else paceMs,
             // Scale watchdog with reply length so long offline/neural replies never get cut mid-sentence.
-            watchdogMs = com.pipo.robot.ai.offline.OfflineVoiceHook.watchdogMs(text, paceMs), // my-Pipo:
+            watchdogMs = com.pipo.robot.ai.offline.OfflineVoiceHook.watchdogMs(appCtx, text, paceMs), // my-Pipo:
             play = { done ->
                 // Non-verbal colour on top of the words: a giggle before a laugh line, a sigh before a sigh.
                 when (style) {

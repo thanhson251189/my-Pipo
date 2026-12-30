@@ -78,10 +78,11 @@ object SherpaVietnameseTtsEngine {
         text: String,
         speed: Float,
         speakerId: Int? = null,
+        appendTerminalPunctuation: Boolean = true,
         onChunk: (pcm16: ShortArray, sampleRate: Int) -> Boolean,
     ): Result<Unit> {
         val app = context.applicationContext
-        val normalized = VietnameseVoiceTuning.normalizeVietnameseForTts(text)
+        val normalized = VietnameseVoiceTuning.normalizeVietnameseForTts(text, appendTerminalPunctuation)
         if (normalized.isEmpty()) {
             return Result.failure(IllegalArgumentException("Nội dung đọc rỗng."))
         }
@@ -95,7 +96,7 @@ object SherpaVietnameseTtsEngine {
             try {
                 val tts = ensureLoadedLocked(files, displayName)
                 val sr = tts.sampleRate().takeIf { it > 0 } ?: 22_050
-                val safeSpeed = speed.coerceIn(0.50f, 1.4f)
+                val safeSpeed = speed.coerceIn(0.35f, 3.0f)
                 val maxSid = (tts.numSpeakers() - 1).coerceAtLeast(0)
                 val safeSid = requestedSid.coerceIn(0, maxSid)
                 var emittedAny = false
@@ -131,9 +132,11 @@ object SherpaVietnameseTtsEngine {
         text: String,
         speed: Float,
         speakerId: Int? = null,
+        appendTerminalPunctuation: Boolean = true,
+        trailingSilence: Boolean = true,
     ): Result<SynthesizedSpeech> {
         val app = context.applicationContext
-        val normalized = VietnameseVoiceTuning.normalizeVietnameseForTts(text)
+        val normalized = VietnameseVoiceTuning.normalizeVietnameseForTts(text, appendTerminalPunctuation)
         if (normalized.isEmpty()) {
             return Result.failure(IllegalArgumentException("Nội dung đọc rỗng."))
         }
@@ -146,14 +149,18 @@ object SherpaVietnameseTtsEngine {
         return synchronized(lock) {
             try {
                 val tts = ensureLoadedLocked(files, displayName)
-                val safeSpeed = speed.coerceIn(0.50f, 1.4f)
+                val safeSpeed = speed.coerceIn(0.35f, 3.0f)
                 val maxSid = (tts.numSpeakers() - 1).coerceAtLeast(0)
                 val safeSid = requestedSid.coerceIn(0, maxSid)
                 val audio = tts.generate(text = normalized, sid = safeSid, speed = safeSpeed)
                 if (audio.samples.isEmpty() || audio.sampleRate <= 0) {
                     throw IllegalStateException("Engine không tạo được dữ liệu âm thanh.")
                 }
-                val pcm = VietnameseVoiceTuning.floatToPcm16(audio.samples, audio.sampleRate)
+                val pcm = if (trailingSilence) {
+                    VietnameseVoiceTuning.floatToPcm16(audio.samples, audio.sampleRate)
+                } else {
+                    VietnameseVoiceTuning.floatToPcm16Chunk(audio.samples, audio.sampleRate, fadeOutMs = 20f)
+                }
                 Result.success(SynthesizedSpeech(pcm16 = pcm, sampleRate = audio.sampleRate))
             } catch (t: Throwable) {
                 Log.w(TAG, "Sherpa Vietnamese TTS failed: ${t.javaClass.simpleName}: ${t.message}")

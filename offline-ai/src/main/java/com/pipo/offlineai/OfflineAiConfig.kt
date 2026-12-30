@@ -5,6 +5,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import kotlin.math.roundToInt
+
+const val MIN_SPEECH_RATE = 0.5f
+const val MAX_SPEECH_RATE = 3.0f
+const val SPEECH_RATE_STEP = 0.1f
+const val DEFAULT_SPEECH_RATE = 1.0f
+
+/** Clamps and snaps speech speed to the supported 0.5x..3.0x range in 0.1 steps. */
+fun snapSpeechRate(raw: Float): Float =
+    ((raw.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE) * 10f).roundToInt() / 10f)
 
 enum class Accelerator(val label: String) {
     GPU("GPU"),
@@ -125,6 +135,7 @@ data class OfflineAiSettings(
     val activeViVoiceName: String? = null,
     val activeViSpeakerId: Int = 0,
     val viSpeechPace: VietnameseSpeechPace = VietnameseSpeechPace.NORMAL,
+    val speechRate: Float = DEFAULT_SPEECH_RATE,
     val offlineSttEnabled: Boolean = true,
     val activeSttModelId: String? = null,
     val activeSttModelName: String? = null,
@@ -150,6 +161,7 @@ object OfflineAiPrefs {
     private const val KEY_ACTIVE_VI_VOICE_NAME = "active_vi_voice_name"
     private const val KEY_ACTIVE_VI_SPEAKER_ID = "active_vi_speaker_id"
     private const val KEY_VI_SPEECH_PACE = "vi_speech_pace"
+    private const val KEY_SPEECH_RATE = "vi_speech_rate"
     private const val KEY_OFFLINE_STT_ENABLED = "offline_stt_enabled"
     private const val KEY_ACTIVE_STT_MODEL_ID = "active_stt_model_id"
     private const val KEY_ACTIVE_STT_MODEL_NAME = "active_stt_model_name"
@@ -185,7 +197,8 @@ object OfflineAiPrefs {
 
     fun update(context: Context, transform: (OfflineAiSettings) -> OfflineAiSettings): OfflineAiSettings {
         val app = context.applicationContext
-        val next = transform(read(app))
+        val rawNext = transform(read(app))
+        val next = rawNext.copy(speechRate = snapSpeechRate(rawNext.speechRate))
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_ENABLED, next.enabled)
             .putString(KEY_MODEL_PATH, next.activeModelPath)
@@ -200,6 +213,7 @@ object OfflineAiPrefs {
             .putString(KEY_ACTIVE_VI_VOICE_NAME, next.activeViVoiceName)
             .putInt(KEY_ACTIVE_VI_SPEAKER_ID, next.activeViSpeakerId.coerceAtLeast(0))
             .putString(KEY_VI_SPEECH_PACE, next.viSpeechPace.name)
+            .putFloat(KEY_SPEECH_RATE, next.speechRate)
             .putBoolean(KEY_OFFLINE_STT_ENABLED, next.offlineSttEnabled)
             .putString(KEY_ACTIVE_STT_MODEL_ID, next.activeSttModelId)
             .putString(KEY_ACTIVE_STT_MODEL_NAME, next.activeSttModelName)
@@ -227,6 +241,16 @@ object OfflineAiPrefs {
         val viEngineName = prefs.getString(KEY_VI_TTS_ENGINE, VietnameseTtsEngine.AUTO.name)
         val viStyleName = prefs.getString(KEY_VI_VOICE_STYLE, VietnameseVoiceStyle.CUTE_ROBOT.name)
         val viPaceName = prefs.getString(KEY_VI_SPEECH_PACE, VietnameseSpeechPace.NORMAL.name)
+        val viPace = VietnameseSpeechPace.entries.firstOrNull { it.name == viPaceName } ?: VietnameseSpeechPace.NORMAL
+        val speechRate = if (prefs.contains(KEY_SPEECH_RATE)) {
+            snapSpeechRate(prefs.getFloat(KEY_SPEECH_RATE, DEFAULT_SPEECH_RATE))
+        } else {
+            when (viPace) {
+                VietnameseSpeechPace.SLOW -> 0.9f
+                VietnameseSpeechPace.NORMAL -> 1.0f
+                VietnameseSpeechPace.BRISK -> 1.1f
+            }
+        }
         val voiceInName = prefs.getString(KEY_VOICE_INPUT_LANG, VoiceInputLanguage.AUTO.name)
         return OfflineAiSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
@@ -241,7 +265,8 @@ object OfflineAiPrefs {
             activeViVoiceId = prefs.getString(KEY_ACTIVE_VI_VOICE_ID, null)?.takeIf { it.isNotBlank() },
             activeViVoiceName = prefs.getString(KEY_ACTIVE_VI_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
             activeViSpeakerId = prefs.getInt(KEY_ACTIVE_VI_SPEAKER_ID, 0).coerceAtLeast(0),
-            viSpeechPace = VietnameseSpeechPace.entries.firstOrNull { it.name == viPaceName } ?: VietnameseSpeechPace.NORMAL,
+            viSpeechPace = viPace,
+            speechRate = speechRate,
             offlineSttEnabled = prefs.getBoolean(KEY_OFFLINE_STT_ENABLED, true),
             activeSttModelId = prefs.getString(KEY_ACTIVE_STT_MODEL_ID, null)?.takeIf { it.isNotBlank() },
             activeSttModelName = prefs.getString(KEY_ACTIVE_STT_MODEL_NAME, null)?.takeIf { it.isNotBlank() },
