@@ -408,7 +408,7 @@ fun HomeScreen(vm: HomeViewModel, consumeLaunch: () -> LaunchInfo?, onNavigate: 
         // ---------------- bottom: chat field or the three little buttons
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(16.dp)) {
             when {
-                vm.voiceConvoActive || vm.listening -> com.pipo.robot.ai.offline.TwoWayVoiceBar(vm = vm, onInterrupt = { vm.interruptAndListen() }, onStop = { vm.stopListening() }) // my-Pipo:
+                vm.voiceConvoActive || vm.listening -> com.pipo.robot.ai.offline.TwoWayVoiceBar(vm = vm, onInterrupt = { vm.interruptAndListen() }, onStop = { vm.stopListening() }, onCycleMicLang = { vm.cycleVoiceInputLanguage() }) // my-Pipo:
                 webHud -> Unit   // the WebView stage has the composer and quick actions
                 vm.openChat -> ChatField(chatText, { chatText = it }, placeholder = if (vm.away) "Text Pipo…" else "Say something to Pipo…", onSend = {
                     // sent: the keyboard goes away so you can watch him answer (and do it)

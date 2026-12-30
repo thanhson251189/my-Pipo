@@ -47,6 +47,7 @@ fun TwoWayVoiceBar(
     vm: HomeViewModel,
     onInterrupt: () -> Unit,
     onStop: () -> Unit,
+    onCycleMicLang: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val settings by remember(ctx) { OfflineAiPrefs.observe(ctx) }.collectAsState()
@@ -162,7 +163,23 @@ fun TwoWayVoiceBar(
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(PipoPalette.cardHi)
+                .clickable(onClick = onCycleMicLang)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                settings.voiceInputLanguage.shortLabel,
+                color = PipoPalette.mint,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
         RoundButton(
             g = Glyph.STOP,
             onClick = onStop,

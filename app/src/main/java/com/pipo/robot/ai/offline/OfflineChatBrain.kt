@@ -26,8 +26,40 @@ import com.pipo.robot.ai.Vision
 
 private val thinkBlockRegex = Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
 private val openThinkRegex = Regex("<think>.*$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-private val stageDirRegex = Regex("\\*[^*]{1,40}\\*")
+private val boldAsteriskRegex = Regex("\\*\\*([^*\\n]{1,120})\\*\\*")
+private val boldUnderscoreRegex = Regex("__([^_\\n]{1,120})__")
+private val inlineCodeRegex = Regex("`([^`\\n]{1,80})`")
+private val singleAsteriskRegex = Regex("\\*([^*\\n]{1,40})\\*")
+private val stageDirVerbs = setOf(
+    "waves", "wave", "giggles", "giggle", "sighs", "sigh", "laughs", "laugh",
+    "smiles", "smile", "blinks", "blink", "jumps", "jump", "nods", "nod",
+    "tilts head", "hugs", "hug", "dances", "dance", "yawns", "yawn",
+    "claps", "clap", "whispers", "whisper", "spins", "spin", "hops", "hop",
+    "cheers", "cheer", "beeps", "beep", "shrugs", "shrug", "grins", "grin",
+    "winks", "wink", "chuckles", "chuckle", "gasps", "gasp", "sniffs", "sniff",
+    "stretches", "stretch",
+)
 private val emojiRegex = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]")
+
+/**
+ * Unwraps markdown emphasis/code (e.g. `**orange**`, `*orange*`, `` `orange` ``) so vocabulary
+ * words survive speech cleanup, while still removing known `*stage directions*`.
+ */
+internal fun stripMarkdownFormatting(raw: String, unwrapSingleAsterisks: Boolean = false): String {
+    val unwrapped = raw
+        .replace(boldAsteriskRegex) { it.groupValues[1] }
+        .replace(boldUnderscoreRegex) { it.groupValues[1] }
+        .replace(inlineCodeRegex) { it.groupValues[1] }
+    return unwrapped.replace(singleAsteriskRegex) { match ->
+        val inner = match.groupValues[1]
+        if (!unwrapSingleAsterisks && isStageDirection(inner)) "" else inner
+    }
+}
+
+private fun isStageDirection(inner: String): Boolean {
+    val lower = inner.trim().lowercase()
+    return lower in stageDirVerbs || stageDirVerbs.any { lower.startsWith("$it ") }
+}
 private val viAssistantRegex = Regex(
     "\\b(tôi là trợ lý|trợ lý ảo|mô hình ngôn ngữ|tôi có thể giúp gì|tôi là ai|bạn cần tôi giúp)\\b",
     RegexOption.IGNORE_CASE,
@@ -59,7 +91,7 @@ internal fun buildOfflineSystemPrompt(
 ): String = buildString {
     if (chatMode == ChatMode.ENGLISH_TUTOR) {
         append("You are Pipo, a friendly little robot buddy helping the user practice English. ")
-        append("Plain text only, no markdown, no emojis, never say you are an AI or assistant. ")
+        append("Plain text only, no markdown, no emojis, never say you are an AI or assistant. Never use markdown, bold, or asterisks around English words. ")
         if (kidFriendlyVoice) {
             append("You are talking with a child (ages 5-10): be warm, patient, encouraging, never judge mistakes, praise effort gently, and keep spoken sentences short and easy. ")
         }
@@ -75,7 +107,7 @@ internal fun buildOfflineSystemPrompt(
             )
         }
         if (isVietnameseText(userText)) {
-            append("The user asked in Vietnamese: explain briefly in Vietnamese, give 1 short English example sentence, and finish with 1 short question in English.")
+            append("The user asked in Vietnamese: explain briefly in Vietnamese using the exact English word in plain text, give 1 short English example sentence, and finish with 1 short question in English.")
         } else {
             append("Reply kindly in 2 to 3 short English sentences and end with 1 short follow-up question.")
         }
@@ -117,18 +149,23 @@ internal fun buildOfflineSystemPrompt(
 
 /** Strips hidden <think> tags, stage directions, and emojis while keeping inter-word spacing for streaming display. */
 internal fun visibleStreamingText(raw: String): String =
-    raw.replace(thinkBlockRegex, "")
-        .replace(openThinkRegex, "")
-        .replace(stageDirRegex, "")
+    stripMarkdownFormatting(
+        raw.replace(thinkBlockRegex, "").replace(openThinkRegex, "")
+    )
         .replace(emojiRegex, "")
         .trimStart()
         .take(380)
 
-/** Strips reasoning tags and applies Pipo's persona guard (including Vietnamese assistant phrasing). */
-internal fun sanitizeOfflineReply(raw: String?, ctx: BrainContext): String? {
+/** Strips reasoning tags, unwraps markdown vocabulary highlights, and applies Pipo's persona guard. */
+internal fun sanitizeOfflineReply(
+    raw: String?,
+    ctx: BrainContext,
+    unwrapSingleAsterisks: Boolean = false,
+): String? {
     val withoutThink = raw
         ?.replace(thinkBlockRegex, "")
         ?.replace(openThinkRegex, "")
+        ?.let { stripMarkdownFormatting(it, unwrapSingleAsterisks = unwrapSingleAsterisks) }
         ?.trim()
     val guarded = PipoPrompt.guard(withoutThink, ctx) ?: return null
     if (viAssistantRegex.containsMatchIn(guarded)) return null
@@ -212,7 +249,7 @@ class OfflineChatBrain internal constructor(
 
         val result = generateFn(request, partialCallback)
         val text = result.getOrNull() ?: return null
-        val guarded = sanitizeOfflineReply(text, ctx)
+        val guarded = sanitizeOfflineReply(text, ctx, unwrapSingleAsterisks = settings.chatMode == ChatMode.ENGLISH_TUTOR)
         if (guarded != null && settings.chatMode == ChatMode.ENGLISH_TUTOR && guarded.length >= 12) {
             runCatching { onTutorNote?.invoke(userText, guarded) }
         }

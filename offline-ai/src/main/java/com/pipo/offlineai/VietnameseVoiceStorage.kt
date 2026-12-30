@@ -137,7 +137,36 @@ object VietnameseVoiceStorage {
     @Volatile
     private var activeTempFiles: List<File> = emptyList()
 
+    @Volatile
+    private var cachedLexiconWords: Set<String>? = null
+
     fun rootDir(context: Context): File = File(context.applicationContext.filesDir, ROOT_DIR).apply { mkdirs() }
+
+    /**
+     * Loads and caches lowercase words from the installed Vietnamese TTS lexicon so mixed
+     * VI/EN sentences can route English words (missing from Piper's lexicon) to English TTS.
+     */
+    fun loadVietnameseLexiconWords(context: Context): Set<String> {
+        cachedLexiconWords?.let { return it }
+        val lexiconFile = File(sharedDir(context), LEXICON_FILE)
+        if (!lexiconFile.isFile || lexiconFile.length() == 0L) return emptySet()
+        return synchronized(this) {
+            cachedLexiconWords?.let { return it }
+            val loaded = runCatching {
+                lexiconFile.useLines(Charsets.UTF_8) { lines ->
+                    lines.mapNotNull { line ->
+                        line.trimStart().substringBefore(' ').substringBefore('\t')
+                            .lowercase(Locale.ROOT)
+                            .takeIf { it.isNotEmpty() }
+                    }.toHashSet()
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "Failed to read Vietnamese lexicon: ${e.javaClass.simpleName}")
+            }.getOrDefault(emptySet())
+            if (loaded.isNotEmpty()) cachedLexiconWords = loaded
+            loaded
+        }
+    }
 
     private fun sharedDir(context: Context): File = File(rootDir(context), SHARED_DIR).apply { mkdirs() }
 
@@ -226,6 +255,7 @@ object VietnameseVoiceStorage {
                         label = "Đang tải từ điển tiếng Việt",
                     )
                     replaceFileAtomically(lexiconTmp, lexiconTarget)
+                    cachedLexiconWords = null
                 }
 
                 val fstTarget = File(shared, RULE_FST_FILE)

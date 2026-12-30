@@ -53,10 +53,14 @@ object SherpaOfflineSttEngine {
     private var loadedLangCode: String? = null
 
     /** Maps user settings to Whisper language code; empty string enables Whisper auto-detect. */
-    internal fun resolveWhisperLanguageCode(settings: OfflineAiSettings): String = when {
-        settings.chatMode == ChatMode.ENGLISH_TUTOR || settings.language == ResponseLanguage.ENGLISH -> "en"
-        settings.language == ResponseLanguage.VIETNAMESE -> "vi"
-        else -> ""
+    internal fun resolveWhisperLanguageCode(settings: OfflineAiSettings): String = when (settings.voiceInputLanguage) {
+        VoiceInputLanguage.VIETNAMESE -> "vi"
+        VoiceInputLanguage.ENGLISH -> "en"
+        VoiceInputLanguage.AUTO -> when (settings.language) {
+            ResponseLanguage.VIETNAMESE -> "vi"
+            ResponseLanguage.ENGLISH -> "en"
+            ResponseLanguage.AUTO -> ""
+        }
     }
 
     fun isAvailableFor(context: Context): Boolean {
@@ -64,10 +68,12 @@ object SherpaOfflineSttEngine {
         val settings = OfflineAiPrefs.read(app)
         if (!settings.offlineSttEnabled) return false
         val files = OfflineSttStorage.resolveInstalled(app, settings.activeSttModelId) ?: return false
-        val wantEnglish = settings.chatMode == ChatMode.ENGLISH_TUTOR || settings.language == ResponseLanguage.ENGLISH
-        if (wantEnglish && !files.supportsEnglish) return false
-        val wantVietnamese = settings.language == ResponseLanguage.VIETNAMESE
-        if (wantVietnamese && !files.supportsVietnamese) return false
+        val explicitEnglish = settings.voiceInputLanguage == VoiceInputLanguage.ENGLISH ||
+            (settings.voiceInputLanguage == VoiceInputLanguage.AUTO && settings.language == ResponseLanguage.ENGLISH)
+        if (explicitEnglish && !files.supportsEnglish) return false
+        val explicitVietnamese = settings.voiceInputLanguage == VoiceInputLanguage.VIETNAMESE ||
+            (settings.voiceInputLanguage == VoiceInputLanguage.AUTO && settings.language == ResponseLanguage.VIETNAMESE)
+        if (explicitVietnamese && !files.supportsVietnamese) return false
         return true
     }
 

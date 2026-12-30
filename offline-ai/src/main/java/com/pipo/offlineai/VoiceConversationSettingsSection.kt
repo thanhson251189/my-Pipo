@@ -87,6 +87,30 @@ fun VoiceConversationSettingsSection(
         Text(statusText, color = mutedColor, style = MaterialTheme.typography.bodyMedium)
 
         Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Ngôn ngữ micro (nói vào)", color = textColor, fontWeight = FontWeight.Medium)
+            InfoBadge(
+                title = "Ngôn ngữ micro (nói vào)",
+                body = "Tự động theo cài đặt ngôn ngữ trả lời; chọn Tiếng Việt khi bé muốn hỏi tiếng Việt (kể cả trong Luyện tiếng Anh), hoặc chọn English khi luyện phát âm tiếng Anh. Bạn cũng có thể đổi nhanh 1 chạm ngay trên thanh micro.",
+                tint = mutedColor,
+                onShow = { t, b -> infoDialog = t to b },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        SegmentedChoice(
+            options = VoiceInputLanguage.entries,
+            selected = settings.voiceInputLanguage,
+            label = { it.label },
+            bgColor = cardHighlightColor,
+            accentColor = accentColor,
+            textColor = textColor,
+            onPick = { lang ->
+                OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = lang) }
+                SherpaOfflineSttEngine.unload()
+            },
+        )
+
+        Spacer(Modifier.height(10.dp))
         ToggleRow(
             label = "Nghe giọng nói offline (Sherpa-ONNX)",
             checked = settings.offlineSttEnabled,

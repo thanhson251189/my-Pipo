@@ -7,6 +7,8 @@ import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.util.Log
+import com.pipo.offlineai.BilingualSpeechChunk
+import com.pipo.offlineai.BilingualSpeechSegmenter
 import com.pipo.offlineai.ChatMode
 import com.pipo.offlineai.OfflineAiPrefs
 import com.pipo.offlineai.OfflineAiSettings
@@ -18,8 +20,10 @@ import com.pipo.offlineai.TwoWayVoiceCallbacks
 import com.pipo.offlineai.TwoWayVoiceController
 import com.pipo.offlineai.TwoWayVoicePhase
 import com.pipo.offlineai.VietnameseVoiceCatalog
+import com.pipo.offlineai.VietnameseVoiceStorage
 import com.pipo.offlineai.VietnameseVoiceStyle
 import com.pipo.offlineai.VietnameseVoiceTuning
+import com.pipo.offlineai.VoiceInputLanguage
 import com.pipo.robot.voice.TODDLER_RATE
 import com.pipo.robot.voice.ToddlerVoice
 import kotlinx.coroutines.flow.StateFlow
@@ -67,10 +71,33 @@ object OfflineVoiceHook {
             )
             .firstOrNull()
 
-    internal fun preferredSpeechLocaleTag(settings: OfflineAiSettings): String? = when {
-        settings.chatMode == ChatMode.ENGLISH_TUTOR || settings.language == ResponseLanguage.ENGLISH -> "en-US"
-        settings.language == ResponseLanguage.VIETNAMESE -> "vi-VN"
-        else -> null
+    internal fun preferredSpeechLocaleTag(settings: OfflineAiSettings): String? = when (settings.voiceInputLanguage) {
+        VoiceInputLanguage.VIETNAMESE -> "vi-VN"
+        VoiceInputLanguage.ENGLISH -> "en-US"
+        VoiceInputLanguage.AUTO -> when (settings.language) {
+            ResponseLanguage.VIETNAMESE -> "vi-VN"
+            ResponseLanguage.ENGLISH -> "en-US"
+            ResponseLanguage.AUTO -> null
+        }
+    }
+
+    fun splitBilingualSpeech(context: Context, text: String): List<BilingualSpeechChunk> {
+        val lexicon = VietnameseVoiceStorage.loadVietnameseLexiconWords(context.applicationContext)
+        return BilingualSpeechSegmenter.split(text, lexicon)
+    }
+
+    fun cycleVoiceInputLanguage(context: Context): VoiceInputLanguage {
+        val app = context.applicationContext
+        val updated = OfflineAiPrefs.update(app) { current ->
+            val next = when (current.voiceInputLanguage) {
+                VoiceInputLanguage.AUTO -> VoiceInputLanguage.VIETNAMESE
+                VoiceInputLanguage.VIETNAMESE -> VoiceInputLanguage.ENGLISH
+                VoiceInputLanguage.ENGLISH -> VoiceInputLanguage.AUTO
+            }
+            current.copy(voiceInputLanguage = next)
+        }
+        SherpaOfflineSttEngine.unload()
+        return updated.voiceInputLanguage
     }
 
     fun configureRecognizerIntent(context: Context, intent: Intent) {
@@ -94,11 +121,12 @@ object OfflineVoiceHook {
         moodPitch: Float,
         moodRate: Float,
         volume: Float,
+        forceEnglish: Boolean = false,
     ): PreparedSpeech {
-        val wantVietnamese = isVietnameseText(text)
+        val wantVietnamese = !forceEnglish && isVietnameseText(text)
         if (!wantVietnamese) {
             runCatching {
-                if (activeLang == "vi") {
+                if (activeLang != "en" || forceEnglish) {
                     tts.language = Locale.US
                     defaultEnglishVoice?.let { tts.voice = it }
                     activeLang = "en"
@@ -167,6 +195,8 @@ object OfflineVoiceHook {
         isCancelled: () -> Boolean,
         onFallback: () -> Unit,
         onDone: () -> Unit,
+        intermediate: Boolean = false,
+        onStart: () -> Unit = {},
     ) {
         val app = context.applicationContext
         val myGen = ++neuralGeneration
@@ -204,6 +234,9 @@ object OfflineVoiceHook {
                         if (track != null) activeTrack = track else if (activeTrack != null) activeTrack = null
                     },
                     shouldStop = { myGen != neuralGeneration || isCancelled() },
+                    tailSilenceMs = if (intermediate) 50 else 180,
+                    tailSleepMs = if (intermediate) 15L else 60L,
+                    onPlaybackStart = onStart,
                 ).also {
                     session = it
                     activeSession = it

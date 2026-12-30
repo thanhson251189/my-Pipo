@@ -35,7 +35,7 @@ interface VoiceEngine {
     val available: Boolean
     /** False while the engine is still starting up. */
     val ready: Boolean get() = true
-    fun speak(text: String, mood: Mood, onDone: () -> Unit)
+    fun speak(text: String, mood: Mood, onStart: () -> Unit = {}, onDone: () -> Unit) // my-Pipo:
     fun stop()
     fun shutdown()
 }
@@ -131,8 +131,9 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         return true
     }
     /** Lines rendered to a file, waiting to be played shifted: utterance id → (file, volume, shift). */
-    private class RenderedLine(val file: File, val volume: Float, val shift: Float) // my-Pipo:
+    private class RenderedLine(val file: File, val volume: Float, val shift: Float, val intermediate: Boolean, val onStart: () -> Unit) // my-Pipo:
     private val rendered = ConcurrentHashMap<String, RenderedLine>() // my-Pipo:
+    private val directStartCallbacks = ConcurrentHashMap<String, () -> Unit>() // my-Pipo:
     private val player = Executors.newSingleThreadExecutor()
     /** Bumped by [stop] so a playing line cuts off. */
     @Volatile private var generation = 0
@@ -141,7 +142,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     /** False until the engine has answered onInit. Lines asked for before that wait (briefly) instead of going silent. */
     @Volatile private var initDone = false
     override val ready: Boolean get() = initDone
-    private class Waiting(val text: String, val mood: Mood, val onDone: () -> Unit)
+    private class Waiting(val text: String, val mood: Mood, val onStart: () -> Unit, val onDone: () -> Unit) // my-Pipo:
     private var waiting: Waiting? = null
 
     private fun onInit(status: Int) {
@@ -150,7 +151,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
             Log.w(TAG, "TTS setup failed: ${e.javaClass.simpleName}")
         } finally {
             initDone = true
-            waiting?.let { w -> waiting = null; speak(w.text, w.mood, w.onDone) }
+            waiting?.let { w -> waiting = null; speak(w.text, w.mood, w.onStart, w.onDone) } // my-Pipo:
         }
     }
 
@@ -169,10 +170,13 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
             pickBoyVoice(voices)?.let { v -> defaultEnglishVoice = v; t.voice = v; if (BuildConfig.DEBUG) Log.d("PipoVoice", "using ${v.name}") } // my-Pipo:
         }
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
+            override fun onStart(utteranceId: String?) {
+                utteranceId?.let { directStartCallbacks.remove(it) }?.let { main.post(it) } // my-Pipo:
+            }
             override fun onDone(utteranceId: String?) {
+                utteranceId?.let { directStartCallbacks.remove(it) } // my-Pipo:
                 val r = utteranceId?.let { rendered.remove(it) }
-                if (r != null) play(utteranceId, r.file, r.volume, r.shift) else finish(utteranceId) // my-Pipo:
+                if (r != null) play(utteranceId, r.file, r.volume, r.shift, r.intermediate, r.onStart) else finish(utteranceId) // my-Pipo:
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) { failed(utteranceId) }
@@ -181,6 +185,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     }
 
     private fun failed(id: String?) {
+        id?.let { directStartCallbacks.remove(it) } // my-Pipo:
         id?.let { rendered.remove(it)?.file?.delete() } // my-Pipo:
         finish(id)
     }
@@ -191,7 +196,14 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
     }
 
     /** Plays a rendered line [shift]x faster: higher pitch AND a smaller-sounding throat. */
-    private fun play(id: String, file: File, volume: Float, shift: Float = ToddlerVoice.SHIFT) { // my-Pipo:
+    private fun play(
+        id: String,
+        file: File,
+        volume: Float,
+        shift: Float = ToddlerVoice.SHIFT,
+        intermediate: Boolean = false, // my-Pipo:
+        onStart: () -> Unit = {}, // my-Pipo:
+    ) { // my-Pipo:
         val gen = generation
         if (player.isShutdown) { file.delete(); finish(id); return }
         player.execute {
@@ -213,6 +225,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
                 try {
                     track.setVolume(volume)
                     track.play()
+                    main.post(onStart) // my-Pipo: sync bubble & mouth to real audio start
                     var off = 0
                     while (off < pcm.data.size && gen == generation) {
                         val count = minOf(4096, pcm.data.size - off)
@@ -222,7 +235,8 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
                     }
                     val totalFrames = (pcm.data.size / pcm.channels).toLong()
                     if (gen == generation) {
-                        val silence = ShortArray((sr * 180 / 1000) * pcm.channels)
+                        val silenceMs = if (intermediate) 50 else 120 // my-Pipo:
+                        val silence = ShortArray((sr * silenceMs / 1000) * pcm.channels)
                         var soff = 0
                         while (soff < silence.size && gen == generation) {
                             val sc = minOf(4096, silence.size - soff)
@@ -241,7 +255,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
                         if (android.os.SystemClock.elapsedRealtime() - startMs >= maxWaitMs) break
                         Thread.sleep(20)
                     }
-                    if (gen == generation) Thread.sleep(150)
+                    if (gen == generation) Thread.sleep(if (intermediate) 15L else 60L) // my-Pipo:
                     runCatching { track.pause(); track.flush(); track.stop() }
                 } finally { track.release() }
             } catch (e: Exception) {
@@ -254,9 +268,18 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         }
     }
 
-    override fun speak(text: String, mood: Mood, onDone: () -> Unit) {
+    override fun speak(text: String, mood: Mood, onStart: () -> Unit, onDone: () -> Unit) { // my-Pipo:
         val d = deliveryFor(mood, SpeechStyles.style(text))
         val spoken = text.replace("*", "").replace("...", ", ").replace("{N}", "").replace("(", "").replace(")", "").trim()
+        val segments = com.pipo.robot.ai.offline.OfflineVoiceHook.splitBilingualSpeech(appCtx, spoken) // my-Pipo:
+        if (segments.size > 1) { // my-Pipo:
+            speakBilingualSegments(segments, 0, mood, d, generation, onStart, onDone)
+            return
+        }
+        if (segments.size == 1 && segments[0].isEnglish) { // my-Pipo:
+            speakWithAndroidTts(text, segments[0].text, mood, d, onStart, onDone, forceEnglish = true)
+            return
+        }
         if (com.pipo.robot.ai.offline.OfflineVoiceHook.shouldUseNeuralVietnamese(appCtx, spoken)) { // my-Pipo:
             val gen = generation
             com.pipo.robot.ai.offline.OfflineVoiceHook.synthesizeAndPlayNeural(
@@ -266,20 +289,55 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
                 moodRate = d.rate,
                 volume = d.volume,
                 isCancelled = { gen != generation },
-                onFallback = { main.post { if (gen == generation) speakWithAndroidTts(text, spoken, mood, d, onDone) else onDone() } },
+                onFallback = { main.post { if (gen == generation) speakWithAndroidTts(text, spoken, mood, d, onStart, onDone) else onDone() } },
                 onDone = { main.post(onDone) },
+                onStart = { main.post(onStart) },
             )
             return
         }
-        speakWithAndroidTts(text, spoken, mood, d, onDone)
+        speakWithAndroidTts(text, spoken, mood, d, onStart, onDone)
     }
 
-    private fun speakWithAndroidTts(text: String, spoken: String, mood: Mood, d: Delivery, onDone: () -> Unit) { // my-Pipo:
+    private fun speakBilingualSegments( // my-Pipo:
+        segments: List<com.pipo.offlineai.BilingualSpeechChunk>,
+        idx: Int,
+        mood: Mood,
+        d: Delivery,
+        gen: Int,
+        onStart: () -> Unit,
+        onDone: () -> Unit,
+    ) {
+        if (gen != generation || idx >= segments.size) { main.post(onDone); return }
+        val seg = segments[idx]
+        val isIntermediate = idx < segments.lastIndex
+        val segStart: () -> Unit = if (idx == 0) onStart else ({})
+        val next: () -> Unit = { main.post { speakBilingualSegments(segments, idx + 1, mood, d, gen, onStart, onDone) } }
+        if (seg.isEnglish) {
+            speakWithAndroidTts(seg.text, seg.text, mood, d, segStart, next, forceEnglish = true, intermediate = isIntermediate)
+        } else if (com.pipo.robot.ai.offline.OfflineVoiceHook.shouldUseNeuralVietnamese(appCtx, seg.text)) {
+            com.pipo.robot.ai.offline.OfflineVoiceHook.synthesizeAndPlayNeural(
+                context = appCtx,
+                text = seg.text,
+                moodPitch = d.pitch,
+                moodRate = d.rate,
+                volume = d.volume,
+                isCancelled = { gen != generation },
+                onFallback = { main.post { if (gen == generation) speakWithAndroidTts(seg.text, seg.text, mood, d, segStart, next, intermediate = isIntermediate) else onDone() } },
+                onDone = { next() },
+                intermediate = isIntermediate,
+                onStart = { main.post(segStart) },
+            )
+        } else {
+            speakWithAndroidTts(seg.text, seg.text, mood, d, segStart, next, intermediate = isIntermediate)
+        }
+    }
+
+    private fun speakWithAndroidTts(text: String, spoken: String, mood: Mood, d: Delivery, onStart: () -> Unit, onDone: () -> Unit, forceEnglish: Boolean = false, intermediate: Boolean = false) { // my-Pipo:
         val t = tts
         if (!initDone && t != null) {
             // cold start: TTS is still waking up. Hold the newest line for up to 3 s.
             waiting?.let { main.post(it.onDone) }
-            val w = Waiting(text, mood, onDone)
+            val w = Waiting(text, mood, onStart, onDone) // my-Pipo:
             waiting = w
             main.postDelayed({ if (waiting === w) { waiting = null; onDone() } }, 3000)
             return
@@ -290,24 +348,26 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         t.setPitch(ToddlerVoice.ttsPitch(d.pitch))
         t.setSpeechRate(ToddlerVoice.ttsRate(d.rate))
         val prepared = com.pipo.robot.ai.offline.OfflineVoiceHook.prepareVoiceFor(
-            appCtx, t, spoken, defaultEnglishVoice, d.pitch, d.rate, d.volume,
+            appCtx, t, spoken, defaultEnglishVoice, d.pitch, d.rate, d.volume, forceEnglish = forceEnglish,
         ) // my-Pipo:
         val file = File(cacheDir, "pipo_say_$id.wav")
-        rendered[id] = RenderedLine(file, d.volume, prepared.playbackShift) // my-Pipo:
+        rendered[id] = RenderedLine(file, d.volume, prepared.playbackShift, intermediate, onStart) // my-Pipo:
         renderStart[id] = System.currentTimeMillis()
         if (t.synthesizeToFile(spoken, Bundle(), file, id) == TextToSpeech.SUCCESS) return
         // couldn't render: say it straight (no shift → plain pitch/rate)
         rendered.remove(id)
         renderStart.remove(id)
+        directStartCallbacks[id] = onStart // my-Pipo:
         t.setPitch(prepared.directPitch) // my-Pipo:
         t.setSpeechRate(prepared.directRate) // my-Pipo:
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, d.volume) }
         if (t.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, id) == TextToSpeech.SUCCESS) return
         // Both refused: the engine is gone, and no progress callback will ever come for this id.
+        directStartCallbacks.remove(id) // my-Pipo:
         callbacks.remove(id)
         if (reconnect()) {
             // say this same line as soon as the fresh engine is up (the cold-start wait handles it)
-            speakWithAndroidTts(text, spoken, mood, d, onDone)
+            speakWithAndroidTts(text, spoken, mood, d, onStart, onDone, forceEnglish = forceEnglish, intermediate = intermediate) // my-Pipo:
         } else onDone()
     }
 
@@ -316,6 +376,7 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
         com.pipo.robot.ai.offline.OfflineVoiceHook.stopNeural() // my-Pipo:
         waiting?.let { w -> waiting = null; main.post(w.onDone) }
         tts?.stop()
+        directStartCallbacks.clear() // my-Pipo:
         rendered.values.forEach { it.file.delete() }; rendered.clear() // my-Pipo:
         val pending = callbacks.values.toList(); callbacks.clear()
         pending.forEach { main.post(it) }
@@ -333,8 +394,10 @@ class AndroidTtsVoice(ctx: Context) : VoiceEngine {
 class BabbleVoice(private val synth: SoundSynth) : VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
     override val available = true
-    override fun speak(text: String, mood: Mood, onDone: () -> Unit) =
+    override fun speak(text: String, mood: Mood, onStart: () -> Unit, onDone: () -> Unit) { // my-Pipo:
+        onStart()
         synth.babble(text, mood, deliveryFor(mood, SpeechStyles.style(text)).volume) { main.post(onDone) }
+    }
     override fun stop() {}
     override fun shutdown() {}
 }
@@ -399,7 +462,7 @@ class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
     fun audibleRecently(now: Long = System.currentTimeMillis(), tailMs: Long = 4000L): Boolean =
         speaking || now - lastSpokeAt < tailMs || synth.audibleUntil == Long.MAX_VALUE || now - synth.audibleUntil < tailMs
 
-    fun speak(text: String, mood: Mood, onDone: () -> Unit) {
+    fun speak(text: String, mood: Mood, onStart: () -> Unit = {}, onDone: () -> Unit) { // my-Pipo:
         val style = SpeechStyles.style(text)
         val paceMs = (text.length * 1000L / charsPerSecond(mood, style, mode).toDouble()).toLong().coerceIn(700L, 6_000L)
         // Another app has the sound and you didn't ask him anything: he mouths the line silently,
@@ -407,6 +470,7 @@ class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
         val audible = mode != VoiceMode.SILENT && PipoVoiceListener.speechAllowed()
         // debug builds: why a line was silent, so "he didn't talk" reports can be traced
         if (BuildConfig.DEBUG && !audible) Log.d("PipoVoice", "line muted: ${if (mode == VoiceMode.SILENT) "voice set to silent" else "another app is playing"}")
+        if (!audible) onStart() // my-Pipo:
         controller.speak(
             audible = audible,
             silentMs = if (mode == VoiceMode.SILENT) 0L else paceMs,
@@ -420,8 +484,8 @@ class PipoVoice(ctx: Context, focus: AudioFocusPort = SystemAudioFocus(ctx)) {
                     else -> Unit
                 }
                 // a TTS engine that is still (re)connecting holds the line itself, so don't drop to beeps
-                if (mode == VoiceMode.SPOKEN && (tts.available || !tts.ready)) tts.speak(text, mood, done)
-                else babble.speak(text, mood, done)
+                if (mode == VoiceMode.SPOKEN && (tts.available || !tts.ready)) tts.speak(text, mood, onStart, done) // my-Pipo:
+                else babble.speak(text, mood, onStart, done) // my-Pipo:
             },
             onDone = { lastSpokeAt = System.currentTimeMillis(); onDone() },
         )

@@ -6,6 +6,7 @@ package com.pipo.offlineai
  */
 class SentenceStreamSplitter(
     private val minSentenceChars: Int = 14,
+    private val softClauseChars: Int = 48,
 ) {
     private var cursor = 0
 
@@ -19,6 +20,11 @@ class SentenceStreamSplitter(
             val isPunctBoundary = (ch == '.' || ch == '!' || ch == '?' || ch == '…') &&
                 i + 1 < accumulatedText.length &&
                 accumulatedText[i + 1].isWhitespace()
+            val isSoftClauseBoundary = (ch == ',' || ch == ';' || ch == ':') &&
+                (i - cursor) >= softClauseChars &&
+                i + 1 < accumulatedText.length &&
+                accumulatedText[i + 1].isWhitespace() &&
+                !(ch == ',' && i > 0 && accumulatedText[i - 1].isDigit())
 
             if (isNewlineBoundary) {
                 val sentence = accumulatedText.substring(cursor, i).trim()
@@ -26,7 +32,7 @@ class SentenceStreamSplitter(
                     ready.add(sentence)
                     cursor = i + 1
                 }
-            } else if (isPunctBoundary && shouldSplitAt(accumulatedText, cursor, i)) {
+            } else if ((isPunctBoundary && shouldSplitAt(accumulatedText, cursor, i)) || isSoftClauseBoundary) {
                 val candidate = accumulatedText.substring(cursor, i + 1).trim()
                 if (candidate.length >= minSentenceChars || ch == '!' || ch == '?') {
                     ready.add(candidate)

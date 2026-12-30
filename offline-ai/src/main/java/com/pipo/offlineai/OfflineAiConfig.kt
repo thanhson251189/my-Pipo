@@ -17,6 +17,12 @@ enum class ResponseLanguage(val label: String) {
     ENGLISH("English"),
 }
 
+enum class VoiceInputLanguage(val label: String, val shortLabel: String) {
+    AUTO("Tự động", "Auto"),
+    VIETNAMESE("Tiếng Việt", "VN"),
+    ENGLISH("English", "EN"),
+}
+
 enum class ChatMode(val label: String) {
     NORMAL("Pipo thường"),
     ENGLISH_TUTOR("Luyện tiếng Anh"),
@@ -122,6 +128,7 @@ data class OfflineAiSettings(
     val offlineSttEnabled: Boolean = true,
     val activeSttModelId: String? = null,
     val activeSttModelName: String? = null,
+    val voiceInputLanguage: VoiceInputLanguage = VoiceInputLanguage.AUTO,
     val sentenceStreamingEnabled: Boolean = true,
     val bargeInEnabled: Boolean = true,
     val kidFriendlyVoice: Boolean = true,
@@ -146,6 +153,7 @@ object OfflineAiPrefs {
     private const val KEY_OFFLINE_STT_ENABLED = "offline_stt_enabled"
     private const val KEY_ACTIVE_STT_MODEL_ID = "active_stt_model_id"
     private const val KEY_ACTIVE_STT_MODEL_NAME = "active_stt_model_name"
+    private const val KEY_VOICE_INPUT_LANG = "voice_input_lang"
     private const val KEY_SENTENCE_STREAMING_ENABLED = "sentence_streaming_enabled"
     private const val KEY_BARGE_IN_ENABLED = "barge_in_enabled"
     private const val KEY_KID_FRIENDLY_VOICE = "kid_friendly_voice"
@@ -195,6 +203,7 @@ object OfflineAiPrefs {
             .putBoolean(KEY_OFFLINE_STT_ENABLED, next.offlineSttEnabled)
             .putString(KEY_ACTIVE_STT_MODEL_ID, next.activeSttModelId)
             .putString(KEY_ACTIVE_STT_MODEL_NAME, next.activeSttModelName)
+            .putString(KEY_VOICE_INPUT_LANG, next.voiceInputLanguage.name)
             .putBoolean(KEY_SENTENCE_STREAMING_ENABLED, next.sentenceStreamingEnabled)
             .putBoolean(KEY_BARGE_IN_ENABLED, next.bargeInEnabled)
             .putBoolean(KEY_KID_FRIENDLY_VOICE, next.kidFriendlyVoice)
@@ -218,6 +227,7 @@ object OfflineAiPrefs {
         val viEngineName = prefs.getString(KEY_VI_TTS_ENGINE, VietnameseTtsEngine.AUTO.name)
         val viStyleName = prefs.getString(KEY_VI_VOICE_STYLE, VietnameseVoiceStyle.CUTE_ROBOT.name)
         val viPaceName = prefs.getString(KEY_VI_SPEECH_PACE, VietnameseSpeechPace.NORMAL.name)
+        val voiceInName = prefs.getString(KEY_VOICE_INPUT_LANG, VoiceInputLanguage.AUTO.name)
         return OfflineAiSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             activeModelPath = prefs.getString(KEY_MODEL_PATH, null)?.takeIf { it.isNotBlank() },
@@ -235,6 +245,7 @@ object OfflineAiPrefs {
             offlineSttEnabled = prefs.getBoolean(KEY_OFFLINE_STT_ENABLED, true),
             activeSttModelId = prefs.getString(KEY_ACTIVE_STT_MODEL_ID, null)?.takeIf { it.isNotBlank() },
             activeSttModelName = prefs.getString(KEY_ACTIVE_STT_MODEL_NAME, null)?.takeIf { it.isNotBlank() },
+            voiceInputLanguage = VoiceInputLanguage.entries.firstOrNull { it.name == voiceInName } ?: VoiceInputLanguage.AUTO,
             sentenceStreamingEnabled = prefs.getBoolean(KEY_SENTENCE_STREAMING_ENABLED, true),
             bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN_ENABLED, true),
             kidFriendlyVoice = prefs.getBoolean(KEY_KID_FRIENDLY_VOICE, true),

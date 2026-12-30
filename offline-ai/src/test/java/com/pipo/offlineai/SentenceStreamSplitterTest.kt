@@ -53,4 +53,15 @@ class SentenceStreamSplitterTest {
         val emitted = splitter.push("First short line\nSecond line continues")
         assertEquals(listOf("First short line"), emitted)
     }
+
+    @Test
+    fun splitsLongClauseAtCommaWithoutBreakingNumbers() {
+        val splitter = SentenceStreamSplitter(minSentenceChars = 14, softClauseChars = 48)
+        val text = "There are more than 1,000 bright stars shining in the night sky, and Pipo loves counting them together"
+        val emitted = splitter.push(text)
+        assertEquals(
+            listOf("There are more than 1,000 bright stars shining in the night sky,"),
+            emitted,
+        )
+    }
 }

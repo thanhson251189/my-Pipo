@@ -190,10 +190,36 @@ class OfflineChatBrainTest {
 
     @Test
     fun preferredSpeechLocaleTag_syncsWithModeAndLanguage() {
-        assertEquals("en-US", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.AUTO)))
+        assertNull(OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.AUTO)))
         assertEquals("en-US", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.ENGLISH)))
         assertEquals("vi-VN", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.VIETNAMESE)))
+        assertEquals("vi-VN", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.ENGLISH, voiceInputLanguage = com.pipo.offlineai.VoiceInputLanguage.VIETNAMESE)))
+        assertEquals("en-US", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.VIETNAMESE, voiceInputLanguage = com.pipo.offlineai.VoiceInputLanguage.ENGLISH)))
         assertNull(OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.AUTO)))
+    }
+
+    @Test
+    fun markdownFormattingPreservesVocabularyWordsWhileStrippingStageDirections() {
+        assertEquals(
+            "Quả cam trong tiếng Anh là orange.",
+            sanitizeOfflineReply("Quả cam trong tiếng Anh là **orange**.", baseCtx, unwrapSingleAsterisks = true),
+        )
+        assertEquals(
+            "Quả cam trong tiếng Anh là orange.",
+            sanitizeOfflineReply("Quả cam trong tiếng Anh là *orange*.", baseCtx),
+        )
+        assertEquals(
+            "Quả cam trong tiếng Anh là orange.",
+            sanitizeOfflineReply("Quả cam trong tiếng Anh là `orange`.", baseCtx),
+        )
+        assertEquals(
+            "Look at that cat!",
+            sanitizeOfflineReply("*waves* Look at that cat!", baseCtx),
+        )
+        assertEquals(
+            "Quả cam là orange.",
+            visibleStreamingText("Quả cam là **orange**."),
+        )
     }
 
     @Test

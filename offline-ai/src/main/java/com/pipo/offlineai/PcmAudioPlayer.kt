@@ -16,8 +16,8 @@ object PcmAudioPlayer {
     private const val CHUNK_SAMPLES = 4096
     private const val MIN_BUFFER_BYTES = 16_384
     private const val SILENCE_FLUSH_MS = 240
-    private const val STREAM_TAIL_SILENCE_MS = 380
-    private const val TAIL_SLEEP_MS = 160L
+    private const val STREAM_TAIL_SILENCE_MS = 180
+    private const val TAIL_SLEEP_MS = 60L
     private const val DRAIN_SLACK_MS = 2_500L
     private val END_SENTINEL = ShortArray(0)
 
@@ -30,11 +30,15 @@ object PcmAudioPlayer {
         volume: Float,
         private val onTrackReady: (AudioTrack?) -> Unit,
         private val shouldStop: () -> Boolean,
+        private val tailSilenceMs: Int = STREAM_TAIL_SILENCE_MS,
+        private val tailSleepMs: Long = TAIL_SLEEP_MS,
+        private val onPlaybackStart: () -> Unit = {},
     ) {
         private val sr = sampleRate.coerceAtLeast(8_000)
         private val safeVolume = volume.coerceIn(0f, 1f)
         private val queue = LinkedBlockingQueue<ShortArray>()
         private val cancelled = AtomicBoolean(false)
+        private val startFired = AtomicBoolean(false)
         @Volatile
         private var activeTrack: AudioTrack? = null
 
@@ -101,17 +105,20 @@ object PcmAudioPlayer {
                     val next = queue.take()
                     if (next === END_SENTINEL) break
                     if (next.isEmpty()) continue
+                    if (startFired.compareAndSet(false, true)) {
+                        runCatching { onPlaybackStart() }
+                    }
                     if (!writeAll(track, next, ::isStopped)) return
                     totalAudioFrames += next.size
                 }
                 if (totalAudioFrames > 0L && !isStopped()) {
-                    val silenceSamples = (sr * STREAM_TAIL_SILENCE_MS) / 1000
+                    val silenceSamples = (sr * tailSilenceMs.coerceAtLeast(0)) / 1000
                     if (silenceSamples > 0) {
                         writeAll(track, ShortArray(silenceSamples), ::isStopped)
                     }
                     waitForDrain(track, targetFrames = totalAudioFrames, sampleRate = sr, shouldStop = ::isStopped)
-                    if (!isStopped()) {
-                        Thread.sleep(TAIL_SLEEP_MS)
+                    if (!isStopped() && tailSleepMs > 0L) {
+                        Thread.sleep(tailSleepMs)
                     }
                 }
             } finally {

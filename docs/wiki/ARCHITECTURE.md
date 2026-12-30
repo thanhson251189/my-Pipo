@@ -18,7 +18,7 @@
 | Engine — thế giới | Dạo phố, thời tiết, lễ hội, mô phỏng mini-game | `data` | [engine-world.md](modules/engine-world.md) |
 | Voice | Wake word Vosk offline, chính sách mic, TTS + tiếng bíp | `engine-*`, `data` | [voice.md](modules/voice.md) |
 | Platform | Worker notification, device admin, API điện thoại thật | `engine-*`, `data` | [platform.md](modules/platform.md) |
-| UI — Home | `HomeViewModel` (4198 dòng) + `HomeScreen` | gần như tất cả | [ui-home.md](modules/ui-home.md) |
+| UI — Home | `HomeViewModel` (4233 dòng) + `HomeScreen` | gần như tất cả | [ui-home.md](modules/ui-home.md) |
 | UI — Render | `PipoRig` + các hàm `DrawScope` | `data`, `engine-*` | [ui-render.md](modules/ui-render.md) |
 | UI — Màn hình & game | Journal/Settings/Map, khung game, `GameHost` | `data`, `engine-world`, `ui-render`, `offline-ai` | [ui-screens-games.md](modules/ui-screens-games.md) |
 | Sân khấu 3D | WebView Three.js / Unity as a Library | `ui-home`, `ui-render` | [stage-3d.md](modules/stage-3d.md) |
@@ -50,13 +50,13 @@ Người dùng gõ/nói → `HomeViewModel.sendChat` ([HomeViewModel.kt:3334](..
 - `:offline-ai` độc lập hoàn toàn, được `:app` khai báo ở [settings.gradle.kts:28](../../settings.gradle.kts#L28) và [app/build.gradle.kts:133](../../app/build.gradle.kts#L133).
 - `engine/` → `ui/` và `ai/`: **0 import**; engine nhận thẳng `PipoState` (ví dụ [BehaviorEngine.kt:289](../../app/src/main/java/com/pipo/robot/engine/BehaviorEngine.kt#L289)).
 - Vòng thật duy nhất: [PipoRepository.kt:4-5](../../app/src/main/java/com/pipo/robot/data/PipoRepository.kt#L4-L5) import `engine.DAY`/`engine.Personality` nên `data ↔ engine-core` hai chiều.
-- `voice/`, `notify/`, `lock/`, `phone/` không import `ui/`; `Voice.kt` chỉ gọi sang `OfflineVoiceHook` ([Voice.kt:164](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L164), [**:260-262**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L260-L262), [**:292**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L292), [**:316**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L316), [**:414**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L414), [**:515**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L515)).
+- `voice/`, `notify/`, `lock/`, `phone/` không import `ui/`; `Voice.kt` chỉ gọi sang `OfflineVoiceHook` ([Voice.kt:165](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L165), [**:274**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L274), [**:283-285**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L283-L285), [**:350**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L350), [**:376**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L376), [**:478**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L478), [**:579**](../../app/src/main/java/com/pipo/robot/voice/Voice.kt#L579)).
 
 ## Điểm vào và lệnh
 
 - Khởi tạo app: [PipoApp.kt:12-28](../../app/src/main/java/com/pipo/robot/PipoApp.kt#L12-L28) — nạp debug flags, `AiEndpoints.init`, tạo kênh notification, schedule worker, theo dõi foreground.
 - Activity duy nhất: [MainActivity.kt:28](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L28); bảng màn hình ở [MainActivity.kt:69-78](../../app/src/main/java/com/pipo/robot/MainActivity.kt#L69-L78).
-- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (322 test: 39 ở `:offline-ai`, 283 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
+- Test: `./gradlew :offline-ai:testDebugUnitTest :app:testDebugUnitTest` (328 test: 44 ở `:offline-ai`, 284 ở `:app`) — [README.md:286](../../README.md#L286), CI [.github/workflows/build-apk.yml:31](../../.github/workflows/build-apk.yml#L31).
 - Build debug: `./gradlew assembleDebug` — [README.md:287](../../README.md#L287), CI [**:28**](../../.github/workflows/build-apk.yml#L28). Java 17 ([app/build.gradle.kts:78](../../app/build.gradle.kts#L78)).
 - Build release **từ chối chạy** nếu thiếu `keystore.properties` (git-ignored, trỏ tới keystore ngoài repo), trừ khi xin rõ `-Ppipo.unsignedRelease=true` ([app/build.gradle.kts:90-104](../../app/build.gradle.kts#L90-L104)). Trên máy dùng JDK 25, bỏ qua `lintVital*` của AGP 8.7.3 bằng `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`.
 

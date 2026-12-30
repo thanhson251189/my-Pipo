@@ -22,9 +22,24 @@ class OfflineVoiceHookTest {
             OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiSettings(language = ResponseLanguage.ENGLISH)),
         )
         assertEquals(
-            "en-US",
+            "vi-VN",
             OfflineVoiceHook.preferredSpeechLocaleTag(
                 OfflineAiSettings(language = ResponseLanguage.VIETNAMESE, chatMode = ChatMode.ENGLISH_TUTOR),
+            ),
+        )
+        assertNull(
+            OfflineVoiceHook.preferredSpeechLocaleTag(
+                OfflineAiSettings(language = ResponseLanguage.AUTO, chatMode = ChatMode.ENGLISH_TUTOR),
+            ),
+        )
+        assertEquals(
+            "en-US",
+            OfflineVoiceHook.preferredSpeechLocaleTag(
+                OfflineAiSettings(
+                    language = ResponseLanguage.VIETNAMESE,
+                    chatMode = ChatMode.ENGLISH_TUTOR,
+                    voiceInputLanguage = com.pipo.offlineai.VoiceInputLanguage.ENGLISH,
+                ),
             ),
         )
         assertNull(

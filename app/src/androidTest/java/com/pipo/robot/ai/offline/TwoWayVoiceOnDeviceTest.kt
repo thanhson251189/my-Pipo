@@ -39,7 +39,9 @@ import com.pipo.offlineai.VietnameseVoiceStorage
 import com.pipo.offlineai.VietnameseVoiceStyle
 import com.pipo.offlineai.VietnameseVoiceTuning
 import com.pipo.offlineai.VoiceConversationSettingsSection
+import com.pipo.offlineai.VoiceInputLanguage
 import com.pipo.robot.MainActivity
+import com.pipo.robot.ai.BrainContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -230,18 +232,135 @@ class TwoWayVoiceOnDeviceTest {
         Log.i(tag, "Zipformer VI 30M in ${ms} ms | text=\"$text\"")
         assertTrue("Expected non-blank Zipformer transcript, got \"$text\"", text.isNotBlank())
 
-        // Verify VI-only model falls back cleanly when user switches to ENGLISH_TUTOR.
+        // Verify VI-only model stays usable in ENGLISH_TUTOR + AUTO (so kids can ask in VI)
+        // and falls back cleanly when explicit English voice input is selected.
         OfflineAiPrefs.update(ctx) {
-            it.copy(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.ENGLISH)
+            it.copy(
+                chatMode = ChatMode.ENGLISH_TUTOR,
+                language = ResponseLanguage.AUTO,
+                voiceInputLanguage = VoiceInputLanguage.AUTO,
+            )
         }
-        assertFalse(
-            "VI-only Zipformer must report unavailable in ENGLISH_TUTOR mode",
+        assertTrue(
+            "VI-only Zipformer must stay usable in ENGLISH_TUTOR + AUTO for Vietnamese questions",
             SherpaOfflineSttEngine.isAvailableFor(ctx),
         )
-        Log.i(tag, "Zipformer ENGLISH_TUTOR fallback guard OK")
+        OfflineAiPrefs.update(ctx) {
+            it.copy(voiceInputLanguage = VoiceInputLanguage.ENGLISH)
+        }
+        assertFalse(
+            "VI-only Zipformer must report unavailable when explicit English mic input is selected",
+            SherpaOfflineSttEngine.isAvailableFor(ctx),
+        )
+        Log.i(tag, "Zipformer ENGLISH_TUTOR + AUTO & explicit EN fallback guard OK")
 
         SherpaVietnameseTtsEngine.unload()
         SherpaOfflineSttEngine.unload()
+    }
+
+    @Test
+    fun bilingualMixedVietnameseEnglishPronouncesOrangeOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        ensureVietnameseTtsInstalled(ctx, "cake5-v4-int8")
+
+        val testCtx = BrainContext(
+            mood = "curious",
+            personality = "curious",
+            userName = "Bé",
+            activity = "idle",
+            memories = emptyList(),
+            localReply = "",
+            history = emptyList(),
+        )
+        val raw = "Quả cam trong tiếng Anh là **orange**."
+        val sanitized = sanitizeOfflineReply(raw, testCtx, unwrapSingleAsterisks = true)
+        assertNotNull(sanitized)
+        assertTrue("Expected sanitized reply to preserve 'orange', got: $sanitized", sanitized!!.contains("orange", ignoreCase = true))
+
+        val lexicon = VietnameseVoiceStorage.loadVietnameseLexiconWords(ctx)
+        Log.i(tag, "Loaded Vietnamese lexicon: ${lexicon.size} words (contains 'orange'=${"orange" in lexicon})")
+        val segments = OfflineVoiceHook.splitBilingualSpeech(ctx, sanitized)
+        Log.i(tag, "Mixed segments: $segments")
+        assertTrue("Expected at least 2 segments (VI + EN), got: $segments", segments.size >= 2)
+        val enSeg = segments.firstOrNull { it.isEnglish && it.text.contains("orange", ignoreCase = true) }
+        val viSeg = segments.firstOrNull { !it.isEnglish }
+        assertNotNull("Expected English segment containing 'orange', got: $segments", enSeg)
+        assertNotNull("Expected Vietnamese segment, got: $segments", viSeg)
+
+        // Synthesize Vietnamese segment with Sherpa Piper VITS
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                viTtsEngine = VietnameseTtsEngine.NEURAL_OFFLINE,
+                activeViVoiceId = "cake5-v4-int8",
+                activeViVoiceName = "Cake 5 giọng Việt (Khuyên dùng)",
+                activeViSpeakerId = 1,
+            )
+        }
+        val viSynth = SherpaVietnameseTtsEngine.synthesize(ctx, viSeg!!.text, speed = 0.78f, speakerId = 1)
+        assertTrue("VI segment synth failed: ${viSynth.exceptionOrNull()}", viSynth.isSuccess)
+        val viPeak = viSynth.getOrThrow().pcm16.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
+        assertTrue("Expected audible VI segment (peak > 500), got $viPeak", viPeak > 500)
+
+        // Synthesize English segment ("orange.") with Android US English TTS
+        val (enPcm, enSr) = synthesizeEnglishWav(ctx, enSeg!!.text)
+        val enPeak = enPcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
+        Log.i(tag, "Mixed pronunciation OK: VI peak=$viPeak | EN '${enSeg.text}' sr=$enSr len=${enPcm.size} peak=$enPeak")
+        assertTrue("Expected audible EN segment (len > 4000), got ${enPcm.size}", enPcm.size > 4_000)
+        assertTrue("Expected audible EN segment (peak > 500), got $enPeak", enPeak > 500)
+
+        // Verify intermediate neural playback fires onStart BEFORE onDone with low start latency.
+        val doneLatch = CountDownLatch(1)
+        val startMsRef = java.util.concurrent.atomic.AtomicLong(-1L)
+        val doneMsRef = java.util.concurrent.atomic.AtomicLong(-1L)
+        val t0 = SystemClock.elapsedRealtime()
+        OfflineVoiceHook.synthesizeAndPlayNeural(
+            context = ctx,
+            text = viSeg.text,
+            moodPitch = 1.75f,
+            moodRate = 1.05f,
+            volume = 0.05f,
+            isCancelled = { false },
+            onFallback = { doneLatch.countDown() },
+            onDone = {
+                doneMsRef.set(SystemClock.elapsedRealtime() - t0)
+                doneLatch.countDown()
+            },
+            intermediate = true,
+            onStart = { startMsRef.compareAndSet(-1L, SystemClock.elapsedRealtime() - t0) },
+        )
+        assertTrue("Intermediate neural playback timed out", doneLatch.await(8, TimeUnit.SECONDS))
+        Log.i(tag, "Intermediate neural sync: onStart=${startMsRef.get()} ms | onDone=${doneMsRef.get()} ms")
+        assertTrue("Expected onStart callback to fire", startMsRef.get() >= 0L)
+        assertTrue("Expected onStart (${startMsRef.get()}) < onDone (${doneMsRef.get()})", startMsRef.get() < doneMsRef.get())
+        SherpaVietnameseTtsEngine.unload()
+    }
+
+    @Test
+    fun englishTutorAutoModeAllowsVietnameseInteractionOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        ensureSttPresetInstalled(ctx, "whisper-tiny-multilingual")
+        OfflineAiPrefs.update(ctx) {
+            it.copy(
+                offlineSttEnabled = true,
+                activeSttModelId = "whisper-tiny-multilingual",
+                chatMode = ChatMode.ENGLISH_TUTOR,
+                language = ResponseLanguage.AUTO,
+                voiceInputLanguage = VoiceInputLanguage.AUTO,
+            )
+        }
+        org.junit.Assert.assertNull(OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiPrefs.read(ctx)))
+        assertTrue(SherpaOfflineSttEngine.isAvailableFor(ctx))
+
+        OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = VoiceInputLanguage.VIETNAMESE) }
+        assertEquals("vi-VN", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiPrefs.read(ctx)))
+        assertTrue(SherpaOfflineSttEngine.isAvailableFor(ctx))
+
+        OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = VoiceInputLanguage.ENGLISH) }
+        assertEquals("en-US", OfflineVoiceHook.preferredSpeechLocaleTag(OfflineAiPrefs.read(ctx)))
+        assertTrue(SherpaOfflineSttEngine.isAvailableFor(ctx))
+
+        OfflineAiPrefs.update(ctx) { it.copy(voiceInputLanguage = VoiceInputLanguage.AUTO) }
+        Log.i(tag, "ENGLISH_TUTOR AUTO/VN/EN voiceInputLanguage switch OK")
     }
 
     @Test

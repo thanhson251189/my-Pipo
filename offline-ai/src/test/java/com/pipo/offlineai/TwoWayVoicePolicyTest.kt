@@ -69,9 +69,11 @@ class TwoWayVoicePolicyTest {
 
     @Test
     fun resolveWhisperLanguageCodeFollowsSettings() {
-        assertEquals("en", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR)))
+        assertEquals("", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.AUTO, voiceInputLanguage = VoiceInputLanguage.AUTO)))
         assertEquals("en", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(language = ResponseLanguage.ENGLISH)))
         assertEquals("vi", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(language = ResponseLanguage.VIETNAMESE)))
+        assertEquals("vi", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.ENGLISH_TUTOR, language = ResponseLanguage.ENGLISH, voiceInputLanguage = VoiceInputLanguage.VIETNAMESE)))
+        assertEquals("en", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.VIETNAMESE, voiceInputLanguage = VoiceInputLanguage.ENGLISH)))
         assertEquals("", SherpaOfflineSttEngine.resolveWhisperLanguageCode(OfflineAiSettings(chatMode = ChatMode.NORMAL, language = ResponseLanguage.AUTO)))
     }
 }

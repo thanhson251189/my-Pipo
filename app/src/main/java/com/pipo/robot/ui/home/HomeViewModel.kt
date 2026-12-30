@@ -987,14 +987,38 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 sayDone = false
                 val id = ++bubbleSeq
                 sayBubbleId = id
-                bubble = Bubble(id, b.text, b.choices)
-                bubbleHideAt = -1f
+                val deferToVoice = voice.mode == com.pipo.robot.data.VoiceMode.SPOKEN &&
+                    com.pipo.robot.voice.PipoVoiceListener.speechAllowed() &&
+                    b.choices.isEmpty() // my-Pipo: show bubble & move mouth when audio actually starts
+                if (!deferToVoice) {
+                    bubble = Bubble(id, b.text, b.choices)
+                    bubbleHideAt = -1f
+                }
                 if (b.choices.isEmpty() && b.text.length > 3) lastSpoken = b.text
                 sayMin = 1.3f + b.text.length * 0.045f
                 debugEvent("say \"${b.text}\"")
                 if (sounds) b.sfx?.let { voice.synth.sfx(it) }
-                rig.speak(b.text, charsPerSecond(mood, SpeechStyles.style(b.text), voice.mode))
-                voice.speak(b.text, mood) { if (sayBubbleId == id) sayDone = true }
+                if (!deferToVoice) rig.speak(b.text, charsPerSecond(mood, SpeechStyles.style(b.text), voice.mode))
+                voice.speak(
+                    text = b.text,
+                    mood = mood,
+                    onStart = {
+                        if (deferToVoice && sayBubbleId == id) {
+                            bubble = Bubble(id, b.text, b.choices)
+                            bubbleHideAt = -1f
+                            rig.speak(b.text, charsPerSecond(mood, SpeechStyles.style(b.text), voice.mode))
+                        }
+                    },
+                    onDone = {
+                        if (sayBubbleId == id) {
+                            if (bubble?.id != id) {
+                                bubble = Bubble(id, b.text, b.choices)
+                                bubbleHideAt = -1f
+                            }
+                            sayDone = true
+                        }
+                    },
+                )
             }
             is Beat.Emote -> rig.showEmote(b.kind)
             is Beat.Do -> b.fn()
@@ -1007,7 +1031,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         is Beat.Act -> curT >= b.secs
         is Beat.Wait -> curT >= b.secs
         is Beat.Say -> if (b.choices.isNotEmpty()) bubble?.id != sayBubbleId || curT > 20f
-        else (sayDone && curT >= sayMin) || (!voice.speaking && curT > sayMin + 6f) || curT > sayMin + 45f // my-Pipo:
+        else (sayDone && (voice.mode == com.pipo.robot.data.VoiceMode.SPOKEN || curT >= sayMin)) || (!voice.speaking && curT > sayMin + 6f) || curT > sayMin + 45f // my-Pipo:
         else -> true
     }
 
@@ -3343,6 +3367,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // you asked for this: he may answer even if another app has the sound
         com.pipo.robot.voice.PipoVoiceListener.allowSpeech()
         registerInteraction()
+        if (offlineTwoWayRunning) { // my-Pipo: ensure Beat.Say is not held when chatting mid-session
+            listening = false
+            com.pipo.robot.ai.offline.OfflineVoiceHook.syncTwoWayPlayback(speaking = false, thinking = true)
+        }
         userLine = t
         userLineUntil = clock + 4f
         val now = System.currentTimeMillis()
@@ -3390,7 +3418,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                                         }
                                     }
                                 }
-                                if (streamedCount == 0) {
+                                if (streamedCount == 0 && (voice.mode != com.pipo.robot.data.VoiceMode.SPOKEN || !com.pipo.robot.voice.PipoVoiceListener.speechAllowed())) { // my-Pipo: keep bubble synced with voice when speaking
                                     bubble = Bubble(previewId, "$partial…", emptyList())
                                     bubbleHideAt = -1f
                                 }
@@ -3962,6 +3990,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
             },
         )
+    }
+
+    /** Cycles mic input language (Auto -> VN -> EN -> Auto) and restarts listening immediately. */
+    fun cycleVoiceInputLanguage() { // my-Pipo:
+        com.pipo.robot.ai.offline.OfflineVoiceHook.cycleVoiceInputLanguage(getApplication())
+        stopListening()
+        startListening(followUp = false)
     }
 
     /** Tap "Ngắt lời" during a two-way voice session to stop Pipo and listen immediately. */
