@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "repo_root": ".",
+  "locale": "vi",
+  "mode": "lite",
+  "baseline_commit": "6b29b15bf0a61e934d1c67bb0195fc7f9f9fc330",
+  "repo": {
+    "name": "my-Pipo"
+  },
+  "modules": [
+    {
+      "slug": "app-entry",
+      "title": "Điểm vào ứng dụng",
+      "summary": "Application + Activity duy nhất, bảng điều hướng màn hình và cờ debug nạp từ file.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/MainActivity.kt",
+        "app/src/main/java/com/pipo/robot/PipoApp.kt",
+        "app/src/main/java/com/pipo/robot/DebugFlags.kt",
+        "app/src/debug/"
+      ],
+      "depends_on": [],
+      "status": "done"
+    },
+    {
+      "slug": "ai",
+      "title": "Tầng AI (seam ChatBrain)",
+      "summary": "Interface ChatBrain, prompt + guard, não Gemini/Groq và Vision, proxy giữ API key ngoài APK.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/ai/"
+      ],
+      "depends_on": [
+        "app-entry"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "data",
+      "title": "Data — state và lưu trữ",
+      "summary": "PipoState serialize JSON một file, repository một khoá, migration và bảng nội dung tĩnh.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/data/"
+      ],
+      "depends_on": [
+        "engine-core"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "engine-core",
+      "title": "Engine — vòng mô phỏng và tự chủ",
+      "summary": "Hằng số thời gian, tính cách, tâm trạng, Chronicle và vòng catchUp dẫn state Pipo theo thời gian.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/engine/CoreEngines.kt",
+        "app/src/main/java/com/pipo/robot/engine/Simulator.kt",
+        "app/src/main/java/com/pipo/robot/engine/BehaviorEngine.kt"
+      ],
+      "depends_on": [
+        "data"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "engine-conversation",
+      "title": "Engine — hội thoại và lời thoại offline",
+      "summary": "LocalBrain rẽ nhánh theo luật cho chat, kho lời thoại offline Dialogue, Grounding neo sự thật.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/engine/Conversation.kt",
+        "app/src/main/java/com/pipo/robot/engine/Dialogue.kt",
+        "app/src/main/java/com/pipo/robot/engine/Grounding.kt",
+        "app/src/main/java/com/pipo/robot/engine/Vocabulary.kt",
+        "app/src/main/java/com/pipo/robot/engine/Reactions.kt",
+        "app/src/main/java/com/pipo/robot/engine/Talks.kt"
+      ],
+      "depends_on": [
+        "data"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "engine-life",
+      "title": "Engine — đời sống và điện thoại",
+      "summary": "Ăn uống, kinh tế, Nib, ký ức chung, ảnh vẽ, sáng chế, app điện thoại và lệnh điện thoại.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/engine/Life.kt",
+        "app/src/main/java/com/pipo/robot/engine/Experience.kt",
+        "app/src/main/java/com/pipo/robot/engine/Artifacts.kt",
+        "app/src/main/java/com/pipo/robot/engine/PetEngine.kt",
+        "app/src/main/java/com/pipo/robot/engine/NibLife.kt",
+        "app/src/main/java/com/pipo/robot/engine/Inventor.kt",
+        "app/src/main/java/com/pipo/robot/engine/Mystery.kt",
+        "app/src/main/java/com/pipo/robot/engine/PhoneLife.kt",
+        "app/src/main/java/com/pipo/robot/engine/PhoneNotifs.kt",
+        "app/src/main/java/com/pipo/robot/engine/PhoneCommands.kt",
+        "app/src/main/java/com/pipo/robot/engine/MediaApps.kt"
+      ],
+      "depends_on": [
+        "data"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "engine-world",
+      "title": "Engine — thế giới bên ngoài và mini-game",
+      "summary": "Dạo phố, thời tiết, lễ hội, đồ chơi trong phòng và các mô phỏng game tất định.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/engine/Trips.kt",
+        "app/src/main/java/com/pipo/robot/engine/WorldEngine.kt",
+        "app/src/main/java/com/pipo/robot/engine/WeatherEngine.kt",
+        "app/src/main/java/com/pipo/robot/engine/Festivals.kt",
+        "app/src/main/java/com/pipo/robot/engine/Sports.kt",
+        "app/src/main/java/com/pipo/robot/engine/SportGames.kt",
+        "app/src/main/java/com/pipo/robot/engine/FootballSim.kt",
+        "app/src/main/java/com/pipo/robot/engine/ArcadeGames.kt",
+        "app/src/main/java/com/pipo/robot/engine/RpsMatch.kt",
+        "app/src/main/java/com/pipo/robot/engine/PatternRun.kt",
+        "app/src/main/java/com/pipo/robot/engine/MemoryLevels.kt"
+      ],
+      "depends_on": [
+        "data"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "voice",
+      "title": "Voice — nghe và nói trên thiết bị",
+      "summary": "Wake word Vosk offline, hợp nhất 3 recogniser, chính sách mic, tiếng bíp tự tổng hợp và TTS.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/voice/"
+      ],
+      "depends_on": [
+        "engine-core",
+        "engine-conversation",
+        "data"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "platform",
+      "title": "Platform — notification, device admin, quyền Android",
+      "summary": "Worker mỗi giờ quyết notification, device admin khoá màn hình, lớp bọc API điện thoại thật.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/notify/",
+        "app/src/main/java/com/pipo/robot/lock/",
+        "app/src/main/java/com/pipo/robot/phone/",
+        "app/src/main/AndroidManifest.xml"
+      ],
+      "depends_on": [
+        "engine-core",
+        "engine-conversation",
+        "data"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "ui-home",
+      "title": "UI — HomeViewModel và HomeScreen",
+      "summary": "ViewModel 4000+ dòng: loop khung hình, director beat, chạm, chat, cầu 3D và resolve rig.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/ui/home/HomeViewModel.kt",
+        "app/src/main/java/com/pipo/robot/ui/home/HomeScreen.kt",
+        "app/src/main/java/com/pipo/robot/ui/home/PerfProbe.kt"
+      ],
+      "depends_on": [
+        "ai",
+        "engine-core",
+        "engine-conversation",
+        "engine-life",
+        "engine-world",
+        "voice",
+        "platform",
+        "ui-render"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "ui-render",
+      "title": "UI — pipeline vẽ Compose Canvas",
+      "summary": "PipoRig giữ tư thế; các hàm DrawScope vẽ phòng, nhân vật, đồ vật, ngoài trời và ánh sáng.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/ui/render/"
+      ],
+      "depends_on": [
+        "data",
+        "engine-core",
+        "engine-conversation"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "ui-screens-games",
+      "title": "UI — màn hình phụ và mini-game",
+      "summary": "Journal/Collection/Settings/Map/Nib và khung game + host điều hướng theo id chuỗi.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/ui/screens/",
+        "app/src/main/java/com/pipo/robot/ui/games/",
+        "app/src/main/java/com/pipo/robot/ui/common/",
+        "app/src/main/java/com/pipo/robot/ui/theme/"
+      ],
+      "depends_on": [
+        "data",
+        "engine-world",
+        "ui-render",
+        "voice"
+      ],
+      "status": "done"
+    },
+    {
+      "slug": "stage-3d",
+      "title": "Sân khấu 3D — WebView và Unity",
+      "summary": "Ba cách dựng cùng một căn phòng: Canvas 2D, WebView chạy Three.js, hoặc Unity as a Library tuỳ chọn.",
+      "sources": [
+        "app/src/main/java/com/pipo/robot/ui/home/Stage3D.kt",
+        "app/src/main/java/com/pipo/robot/unity/",
+        "app/src/main/assets/stage/",
+        "settings.gradle.kts"
+      ],
+      "depends_on": [
+        "ui-home",
+        "ui-render"
+      ],
+      "status": "done"
+    }
+  ],
+  "pages": []
+}
